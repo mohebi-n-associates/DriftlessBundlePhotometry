@@ -8,6 +8,33 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.5 - 2026-12-01
+
+### Fixed
+
+- **A stop that never starts saving is no longer silent.** On 2026-11-28 a recording's
+  Stop froze after the hardware had stopped and every frame was on disk, but before
+  saving began. The window showed "Stopping recording after the current frame..." for
+  three days and the session was not saved until its spool was recovered by hand. The
+  cause could not be read from the frozen program. Now, when Stop has not reached
+  saving after 60 s:
+  - every thread's stack is written to `logs/stop-watchdog-<date>-<time>.txt` in the
+    settings folder (`Documents\Driftless Bundle Photometry`). Python's
+    `faulthandler` writes it from its own thread, so it works even if the freeze is
+    inside the camera software. A stop that reaches saving in time deletes the file;
+  - the window replaces "Stopping..." with where the recorded frames are (the
+    recording's spool folder) and how to recover them: close DBF, restart it, and use
+    *Recover an interrupted recording*. The same message goes to
+    `logs/dbf-errors.log`.
+
+  The freeze itself is not fixed yet; the next one will be diagnosable. The evidence
+  so far (the cameras and the controller port had been released) points at the end of
+  the camera shutdown.
+- **The installer replaces the previous version's files.** Installing 0.4.4 over 0.4.3
+  left the old package record beside the new one, so the window title still read
+  "0.4.3". The installer now removes the old program files before copying the new ones.
+  Settings and recordings are elsewhere and are not touched.
+
 ## 0.4.4 - 2026-11-20
 
 ### Changed

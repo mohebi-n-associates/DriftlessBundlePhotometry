@@ -9,9 +9,9 @@ only when its exit criteria are supported by automated tests and, where required
 physical measurements. Simulator results never count as physical hardware
 validation.
 
-**Current baseline:** 0.4.4
+**Current baseline:** 0.4.5
 
-**Last updated:** 2026-11-17
+**Last updated:** 2026-12-01
 
 ## Current line: 0.4.x — RWD rig validated for animal recordings
 
@@ -33,6 +33,10 @@ rig is validated.
   of a long recording stays visible (found on a 2.5-hour rig recording, 2026-11-15).
 - **Software — done in 0.4.3:** smoothing of thinned live history uses each bucket's
   sample-weighted average, so older stretches are not shown noisier than recent ones.
+- **Software — done in 0.4.5:** a stop that has not reached saving after 60 s writes a
+  thread dump to `logs/stop-watchdog-*.txt` and tells the operator where the spool is and
+  how to recover it (2026-11-28 rig freeze after the hardware stopped). The freeze's
+  cause is still open: the next dump should name it; then bound or fix the step.
 - **Software — done in 0.4.4:** 410 + 470 nm alone capped at 60 Hz so the first frame's
   wavelength can be proven (the cap still needs bench confirmation); the ROI count
   locks with the circles; the Camera & fiber ROIs tab no longer scrolls.
