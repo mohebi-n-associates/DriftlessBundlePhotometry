@@ -1,3 +1,4 @@
+import faulthandler
 import os
 
 import pytest
@@ -10,3 +11,11 @@ def isolate_operator_settings(monkeypatch, tmp_path) -> None:
     """Never let a test read or write the operator's real Documents settings."""
 
     monkeypatch.setenv("DBF_SETTINGS_DIR", str(tmp_path / "operator-settings"))
+
+
+@pytest.fixture(autouse=True)
+def cancel_stop_watchdog():
+    """A stop watchdog's faulthandler timer is process-wide; never let it outlive a test."""
+
+    yield
+    faulthandler.cancel_dump_traceback_later()

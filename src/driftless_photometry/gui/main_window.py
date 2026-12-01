@@ -118,6 +118,7 @@ from .plot_interaction import (
     disable_si_prefix,
 )
 from .slots import button_slot, slot
+from .stop_watchdog import STOP_WATCHDOG_S, StopWatchdog
 from .theme import PLOT_COLORS, load_theme, save_theme, stylesheet
 from .timing_diagram import TimingDiagram
 from .timing_diagram import plan_for as timing_plan_for
@@ -438,6 +439,14 @@ class MainWindow(QMainWindow):
         self._display_timer.timeout.connect(self._drain_display)
         self._operation_kind: str | None = None
         self._close_pending = False
+        # A stop that never reaches saving gets a thread dump and a recovery message.
+        self._stop_watchdog = StopWatchdog(settings_root() / "logs")
+        self._stop_pending = False
+        self._stop_overdue_timer = QTimer(self)
+        self._stop_overdue_timer.setSingleShot(True)
+        # Fire just after faulthandler's dump so the message can name a complete file.
+        self._stop_overdue_timer.setInterval(int(STOP_WATCHDOG_S * 1000) + 1500)
+        self._stop_overdue_timer.timeout.connect(self._on_stop_overdue)
         self._preview_signature: str | None = None
         self._pending_preview_signature: str | None = None
         self._progress_duration_s = default_duration_s
@@ -4148,6 +4157,46 @@ class MainWindow(QMainWindow):
             self.stop_button.setEnabled(False)
             self.global_stop_button.setEnabled(False)
             self._worker.request_stop()
+            if not self._stop_pending:
+                # Repeated requests (for example closing the window while stopping)
+                # must not restart the timer.
+                self._stop_pending = True
+                spool = self._recovery_spool()
+                detail = f"Recording spool: {spool}" if spool is not None else ""
+                self._stop_watchdog.arm(operation, STOP_WATCHDOG_S, detail=detail)
+                self._stop_overdue_timer.start()
+
+    def _recovery_spool(self) -> Path | None:
+        try:
+            path = getattr(self._worker, "recovery_path", None)
+        except Exception:
+            return None
+        return path if path is not None and path.exists() else None
+
+    def _stop_reached_saving(self) -> None:
+        """The stop finished its hardware part; no dump or warning is needed."""
+
+        self._stop_overdue_timer.stop()
+        self._stop_watchdog.disarm(keep=False)
+
+    def _on_stop_overdue(self) -> None:
+        if self._worker is None or not self._stop_pending:
+            return
+        dump = self._stop_watchdog.disarm(keep=True)
+        spool = self._recovery_spool()
+        parts = [f"Stopping has taken over {STOP_WATCHDOG_S:g} s without starting to save."]
+        if spool is not None:
+            parts.append(
+                f"Every frame recorded so far is on disk in {spool}. If DBF stays stuck, "
+                "close it (End task in Task Manager if needed), restart it and use "
+                "Recover an interrupted recording."
+            )
+        if dump is not None:
+            parts.append(f"A diagnostic thread dump was saved to {dump}.")
+        message = " ".join(parts)
+        self.live_status.setText(message)
+        self.statusBar().showMessage(message)
+        self._log_failure("Stop overdue", message)
 
     def _prepare_trace_curves(self, config: SessionConfig) -> None:
         self._active_config = config
@@ -5011,6 +5060,7 @@ class MainWindow(QMainWindow):
         elif state == "recording":
             self._set_system_status("RECORDING", "recording")
         elif state == "draining":
+            self._stop_reached_saving()
             self._set_system_status("SAVING…", "saving")
             self.live_status.setText("Finalizing and validating NWB…")
             self.statusBar().showMessage("Finalizing and validating NWB…")
@@ -5097,6 +5147,9 @@ class MainWindow(QMainWindow):
             message.exec()
 
     def _on_thread_finished(self) -> None:
+        if self._stop_overdue_timer.isActive() or self._stop_watchdog.armed:
+            self._stop_reached_saving()  # an overdue dump, if any, was already kept
+        self._stop_pending = False
         self._keep_awake.release()
         self._drain_display()
         self._warmup.leds_off()

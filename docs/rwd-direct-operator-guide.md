@@ -314,6 +314,7 @@ Every file embeds the complete settings, so *Load NWB…* restores the whole set
 | LEDs still on after DBF stopped | DBF could not send the off sequence | Switch the unit off with its power switch |
 | "shutdown unconfirmed" | One or more off commands could not be confirmed | Use the unit's power switch; do not assume a closed window means LEDs or outputs are off |
 | "first frame arrived too late to establish wavelength phase" | Initial wavelength identity is ambiguous | Reduce the frame rate or camera/USB latency; DBF refuses to guess. With 410 + 470 nm alone DBF caps the rate at 60 Hz |
+| "Stopping has taken over 60 s without starting to save" | Stop froze after the hardware stopped (seen once, 2026-11-28) | Every recorded frame is in the named spool folder. Close DBF (End task if needed), restart it, and use **Recover an interrupted recording**. Send `logs/stop-watchdog-*.txt` from the settings folder for diagnosis |
 | "no FTDI serial port for an RWD controller was found" | The controller's USB cable or power is missing | Connect it, switch the unit on, press *Refresh* |
 | "several FTDI serial ports were found" | Another FTDI device is attached | Choose the controller's port in the RWD panel |
 | "did not acknowledge" or "sent nothing for more than 5 s" | The controller link was lost | The LEDs may still be on: use the power switch, reconnect, and try again |

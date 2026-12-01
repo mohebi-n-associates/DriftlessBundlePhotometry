@@ -176,7 +176,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.4"
+    assert __version__ == "0.4.5"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2388,3 +2388,54 @@ def test_the_wheel_over_a_slider_still_scrolls_the_acquire_tab(qtbot, tmp_path: 
     QApplication.sendEvent(slider, event)
 
     assert bar.value() != start and slider.value() == power
+
+
+class _StuckRecordingWorker:
+    def __init__(self, spool: Path) -> None:
+        self.stop_requests = 0
+        self.recovery_path = spool
+
+    def request_stop(self) -> None:
+        self.stop_requests += 1
+
+
+def _stopping_window(qtbot, tmp_path: Path):
+    spool = tmp_path / "rwd-20261128T225502-270848Z.photometry-spool"
+    spool.mkdir()
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    worker = _StuckRecordingWorker(spool)
+    window._worker = worker
+    window._operation_kind = "recording"
+    return window, worker, spool
+
+
+def test_gui_stop_arms_the_watchdog_once_and_saving_disarms_it(qtbot, tmp_path: Path) -> None:
+    window, worker, spool = _stopping_window(qtbot, tmp_path)
+    window.stop_recording()
+    window.stop_recording()  # closing the window while stopping repeats the request
+    assert worker.stop_requests == 2
+    dump = window._stop_watchdog.path
+    assert window._stop_watchdog.armed and dump is not None and dump.exists()
+    assert str(spool) in dump.read_text(encoding="utf-8")
+    assert window._stop_overdue_timer.isActive()
+    window._on_state("draining")
+    assert not window._stop_watchdog.armed and not dump.exists()
+    assert not window._stop_overdue_timer.isActive()
+
+
+def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
+    qtbot, tmp_path: Path
+) -> None:
+    window, _worker, spool = _stopping_window(qtbot, tmp_path)
+    window.stop_recording()
+    window._on_stop_overdue()
+    message = window.live_status.text()
+    assert str(spool) in message and "Recover an interrupted recording" in message
+    dump = window._stop_watchdog.path
+    assert dump is not None and dump.exists() and str(dump) in message
+    errors = (dump.parent / "dbf-errors.log").read_text(encoding="utf-8")
+    assert "Stop overdue" in errors and str(spool) in errors
+    window._thread = None
+    window._on_thread_finished()  # a late finish keeps the evidence
+    assert dump.exists() and not window._stop_pending

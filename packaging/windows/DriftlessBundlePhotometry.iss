@@ -51,6 +51,12 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
+[InstallDelete]
+; Replace the bundled runtime wholesale. Installing over an older version otherwise
+; leaves its package metadata (for example driftless_bundle_photometry-0.4.3.dist-info)
+; beside the new one, and the window title can report the old version.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
