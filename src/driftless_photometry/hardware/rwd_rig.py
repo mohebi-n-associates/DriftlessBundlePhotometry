@@ -844,9 +844,11 @@ class _RWDSession:
                 raise AcquisitionFault(AcquisitionFaultCode.CLOCK_DISCONTINUITY, result.reason)
             self._restart(result.reason)
             return
-        if result.slot == 0 and not self._begin_run_timing(frame):
-            return
         self._held[result.slot] = _Held(frame, result)
+        # A run goes on the session clock only once its first slot is proven; until
+        # then its frames are held and nothing about it is measured or recorded.
+        if self._run_start_s is None and not tracker.phase_pending and 0 in self._held:
+            self._begin_run_timing(self._held[0].frame)
 
     def _begin_run_timing(self, frame: AlviumFrame) -> bool:
         """Place a run's slot 0 on the session clock; False if a restart was needed."""
@@ -1031,6 +1033,19 @@ class _RWDSession:
                 self._restart(
                     f"no camera frame within {self._timing.first_frame_timeout_s:g} s of the "
                     f"sequencer start ({self._camera_context()})"
+                )
+            return
+        if tracker.phase_pending:
+            # Frames are held, not missing; the tracker ends this within a few frames.
+            latest = self._run_latest_received_s
+            if (
+                not frame_received
+                and latest is not None
+                and now - latest > self._timing.stall_timeout_s
+            ):
+                self._restart(
+                    "the cameras stopped delivering frames before the first frame's "
+                    f"wavelength phase was established ({self._camera_context()})"
                 )
             return
         if self._run_last_host_s is None:

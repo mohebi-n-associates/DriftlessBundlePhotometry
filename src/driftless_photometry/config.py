@@ -498,7 +498,8 @@ RWD_PROFILE = SystemProfile(
     # frame's arrival proves its wavelength: it must arrive within one trigger period
     # plus one exposure of the start command. On the R821 the first frame took about
     # 5.6 ms beyond its exposure, leaving under 3 ms of slack at 120 Hz (about 11 ms
-    # at 60 Hz). A late first frame fails closed; it is never guessed.
+    # at 60 Hz), so RWDSegmentTracker also bounds it from later frames' camera
+    # timestamps. An unproven first frame fails closed; it is never guessed.
     frame_rate_range_hz=(10.0, 120.0),
     integer_frame_rate=True,
     minimum_exposure_us=500.0,

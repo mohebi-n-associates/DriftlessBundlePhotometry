@@ -19,10 +19,19 @@ _No unreleased changes._
   - Rates above 120 Hz are no longer offered (the limit was 250 Hz). RWD settings saved
     above 120 Hz are refused with "frame rate must be between 10 and 120 Hz"; lower the
     rate in the file to load them.
-  - With 410 + 470 nm alone above about 60 Hz, a preview or recording can still stop
-    with "camera 1's first frame arrived too late to establish wavelength phase". On
-    the bench the first frame left under 3 ms of slack at 120 Hz. DBF never guesses the
-    wavelength; if you see this message, lower the frame rate or add 560 nm.
+
+### Fixed
+
+- **410 + 470 nm alone failed to start at high frame rates.** At 120 Hz a preview
+  stopped with "camera 1's first frame arrived too late to establish wavelength
+  phase", while 90 Hz worked (rig, 2026-12-07). DBF judged the first frame by when
+  Windows delivered it, and at 120 Hz there are under 3 ms to spare. DBF now also uses
+  the camera's own timestamps on the next few frames: a frame cannot arrive before
+  it was exposed, so a later frame that arrives promptly proves when the first one was
+  exposed. Frames are held, not recorded, until that proof exists (at most 8 frames),
+  and a run that cannot be proven is still restarted; DBF never guesses a wavelength.
+  The message now reports how far the best frame was from the limit. Simulator-tested
+  only; not yet confirmed on the rig at 120 Hz.
 
 ## 0.4.5 - 2026-12-01
 

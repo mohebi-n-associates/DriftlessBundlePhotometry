@@ -39,8 +39,9 @@ rig is validated.
   cause is still open: the next dump should name it; then bound or fix the step.
 - **Software — done in 0.4.6:** one RWD frame-rate limit, 10–120 Hz, for every LED
   selection (owner's decision, 2026-12-07). It replaces 0.4.4's 60 Hz hold for
-  410 + 470 nm alone, which was never bench-confirmed. Open: whether 410 + 470 nm
-  alone starts reliably above 60 Hz on the rig; a late first frame still fails closed.
+  410 + 470 nm alone, which was never bench-confirmed. The first frame's slot can now be
+  proven from later frames' camera timestamps (120 Hz failed and 90 Hz passed on the
+  rig before this, 2026-12-07). Open: confirm 410 + 470 nm alone at 120 Hz on the rig.
 - **Software — done in 0.4.4:** 410 + 470 nm alone capped at 60 Hz so the first frame's
   wavelength can be proven (replaced in 0.4.6); the ROI count
   locks with the circles; the Camera & fiber ROIs tab no longer scrolls.

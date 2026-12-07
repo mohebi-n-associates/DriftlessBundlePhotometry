@@ -184,6 +184,15 @@ class RWDContinuityBreak:
 
 
 @dataclass(slots=True)
+class _PendingPhase:
+    """A first frame whose own arrival was too late to prove it was the first slot."""
+
+    limit_host_s: float
+    exposure_end_bound_host_s: float
+    frames: int = 1
+
+
+@dataclass(slots=True)
 class _CameraTrack:
     first_slot: int
     first_timestamp_ns: int
@@ -226,6 +235,15 @@ class RWDSegmentTracker:
     A run starts when the sequencer is enabled. Each camera's first frame takes that
     camera's first slot in the LED cycle; later frames must follow on the camera's own
     hardware clock with consecutive frame IDs.
+
+    Where only arrival time can prove a first frame's slot, a first frame delivered
+    late is not rejected at once. A frame cannot be received before its exposure ends,
+    and camera timestamps give each later frame's exposure time relative to the
+    first. So every later frame bounds when the first exposure ended: its own arrival
+    minus the camera-clock time between the two. The earliest such bound over the
+    next ``frames_for_phase_proof`` frames removes host delivery jitter. Until one
+    falls inside the limit, ``phase_pending`` is true and no frame of the run may be
+    recorded; if none does, the run breaks as before.
     """
 
     def __init__(
@@ -236,6 +254,8 @@ class RWDSegmentTracker:
         tolerance_fraction: float = 0.25,
         period_tolerance: float = 2e-4,
         frames_for_period_check: int = 20,
+        frames_for_phase_proof: int = 8,
+        phase_proof_guard_s: float = 1e-4,
     ) -> None:
         if not 0 < tolerance_fraction < 0.5:
             raise ValueError("tolerance_fraction must be between 0 and 0.5")
@@ -244,6 +264,10 @@ class RWDSegmentTracker:
         self._tolerance_fraction = tolerance_fraction
         self._period_tolerance = period_tolerance
         self._frames_for_period_check = frames_for_period_check
+        self._frames_for_phase_proof = frames_for_phase_proof
+        # Covers camera/host clock-rate difference over the proof frames (under 100 ppm).
+        self._phase_proof_guard_s = phase_proof_guard_s
+        self._pending_phase: dict[int, _PendingPhase] = {}
         self._tracks: dict[int, _CameraTrack] = {}
         self._slot0_host_s: float | None = None
         self._slot0_camera: int | None = None
@@ -255,6 +279,12 @@ class RWDSegmentTracker:
         if self._slot0_host_s is None:
             return None
         return self._slot0_host_s - self._enabled_host_s
+
+    @property
+    def phase_pending(self) -> bool:
+        """Whether a camera's first slot is still unproven; nothing may be recorded yet."""
+
+        return bool(self._pending_phase)
 
     def first_timestamp_ns(self, camera: int) -> int | None:
         track = self._tracks.get(camera)
@@ -323,6 +353,24 @@ class RWDSegmentTracker:
                     "this frame rate is not supported by the board as commanded",
                     fatal=True,
                 )
+        pending = self._pending_phase.get(camera)
+        if pending is not None:
+            since_first_s = (frame.camera_timestamp_ns - track.first_timestamp_ns) * 1e-9
+            pending.exposure_end_bound_host_s = min(
+                pending.exposure_end_bound_host_s, frame.host_received_s - since_first_s
+            )
+            pending.frames += 1
+            if pending.exposure_end_bound_host_s < pending.limit_host_s - self._phase_proof_guard_s:
+                del self._pending_phase[camera]
+            elif pending.frames >= self._frames_for_phase_proof:
+                over_ms = (pending.exposure_end_bound_host_s - pending.limit_host_s) * 1e3
+                return RWDContinuityBreak(
+                    camera,
+                    f"camera {camera}'s first frame arrived too late to establish wavelength "
+                    f"phase ({over_ms:+.1f} ms from the limit at best over {pending.frames} "
+                    "frames); a first trigger or frame may have been missed (reduce the "
+                    "frame rate or camera/USB latency)",
+                )
         return RWDSlotAssignment(expected, plan.wavelength_for_slot(expected))
 
     def _first_frame(self, frame: RWDCameraFrame) -> RWDSlotAssignment | RWDContinuityBreak:
@@ -333,18 +381,15 @@ class RWDSegmentTracker:
         # cannot arrive before its trigger plus exposure time. Beyond that boundary
         # the first delivered frame could be a later slot, even with consecutive IDs.
         # Fail closed at high rates/latencies rather than inventing an initial phase.
+        # A late delivery alone is not proof of a later slot, so the next frames get
+        # to bound this exposure's end before the run is rejected (see the class).
         next_slot = plan.next_slot(camera, slot)
         latest_unambiguous = self._enabled_host_s + next_slot * plan.period_s + plan.exposure_s
         if (
             plan.first_frame_phase_needs_arrival_bound(camera)
-            and frame.host_received_s >= latest_unambiguous
+            and frame.host_received_s >= latest_unambiguous - self._phase_proof_guard_s
         ):
-            return RWDContinuityBreak(
-                camera,
-                f"camera {camera}'s first frame arrived too late to establish wavelength "
-                "phase; a first trigger or frame may have been missed (reduce the "
-                "frame rate or camera/USB latency)",
-            )
+            self._pending_phase[camera] = _PendingPhase(latest_unambiguous, frame.host_received_s)
         slot0_host_s = frame.host_received_s - plan.exposure_s - slot * plan.period_s
         if self._slot0_host_s is None:
             self._slot0_host_s = slot0_host_s

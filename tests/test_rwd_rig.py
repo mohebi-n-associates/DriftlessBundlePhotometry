@@ -678,16 +678,33 @@ def test_rwd_rig_gives_each_camera_its_own_gain(tmp_path: Path) -> None:
     assert events == ["6 dB on camera 2"]
 
 
-def test_rwd_rig_rejects_ambiguous_first_arrival_for_410_470_at_120_hz(tmp_path: Path) -> None:
+def test_rwd_rig_accepts_a_late_first_delivery_at_120_hz_once_later_frames_prove_it(
+    tmp_path: Path,
+) -> None:
     bench = Bench(_config(tmp_path, (W410, W470), requested_fps=120.0, exposure_us=5000))
+    # Past slot 1 + exposure on arrival alone; the next frames' camera timestamps show
+    # the exposure itself was on time, so the run is kept from its first frame.
+    bench.pending_setup = lambda cams: cams.late.__setitem__(("1", 0, 0), 0.006)
 
-    def setup(cams):
-        cams.missed.add(("1", 0, 40))  # forces run 1
-        cams.late[("1", 1, 0)] = 0.006  # past slot 1 + exposure: could be 470's frame
+    packets = bench.run(1.0)
 
-    bench.pending_setup = setup
+    assert len(bench.board.runs) == 1
+    assert not invalid_of(packets)
+    frames = frames_of(packets)
+    assert len(frames) == 121  # the board period at 120 Hz is 8.333 ms
+    assert [f.exposure.wavelength_nm for f in frames[:4]] == [W410, W470, W410, W470]
+    assert frames[0].exposure.timestamp_s == 0.0
+
+
+def test_rwd_rig_rejects_a_missed_first_trigger_for_410_470_at_120_hz(tmp_path: Path) -> None:
+    bench = Bench(_config(tmp_path, (W410, W470), requested_fps=120.0, exposure_us=5000))
+    bench.pending_setup = lambda cams: cams.missed.add(("1", 0, 0))
 
     packets = bench.run(1.0)
 
     restarts = [e for e in events_of(packets) if e.event == "rwd_sequencer_restart"]
-    assert "too late to establish wavelength phase" in restarts[1].detail
+    assert "too late to establish wavelength phase" in restarts[0].detail
+    assert len(bench.board.runs) == 2
+    frames = frames_of(packets)
+    assert frames[0].exposure.wavelength_nm is W410  # nothing from run 0 was recorded
+    assert [f.exposure.wavelength_nm for f in frames[:4]] == [W410, W470, W410, W470]
