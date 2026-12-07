@@ -9,7 +9,7 @@ only when its exit criteria are supported by automated tests and, where required
 physical measurements. Simulator results never count as physical hardware
 validation.
 
-**Current baseline:** 0.4.6
+**Current baseline:** 0.4.7
 
 **Last updated:** 2026-12-07
 
@@ -37,13 +37,13 @@ rig is validated.
   thread dump to `logs/stop-watchdog-*.txt` and tells the operator where the spool is and
   how to recover it (2026-11-28 rig freeze after the hardware stopped). The freeze's
   cause is still open: the next dump should name it; then bound or fix the step.
-- **Software — done in 0.4.6:** one RWD frame-rate limit, 10–120 Hz, for every LED
-  selection (owner's decision, 2026-12-07). It replaces 0.4.4's 60 Hz hold for
-  410 + 470 nm alone, which was never bench-confirmed. The first frame's slot can now be
-  proven from later frames' camera timestamps (120 Hz failed and 90 Hz passed on the
-  rig before this, 2026-12-07). Open: confirm 410 + 470 nm alone at 120 Hz on the rig.
+- **Software — done in 0.4.7:** RWD frame rate limited to 120 Hz, and to 80 Hz with two
+  LEDs (owner's decision, 2026-12-07), replacing 0.4.4's 60 Hz hold for 410 + 470 nm
+  alone. On the rig that day 410 + 470 nm failed at 120 Hz and passed at 90 Hz. The
+  first frame's slot can now also be proven from later frames' camera timestamps
+  (simulator-tested). Open: confirm 410 + 470 nm alone at 80 Hz on the rig.
 - **Software — done in 0.4.4:** 410 + 470 nm alone capped at 60 Hz so the first frame's
-  wavelength can be proven (replaced in 0.4.6); the ROI count
+  wavelength can be proven (replaced in 0.4.7); the ROI count
   locks with the circles; the Camera & fiber ROIs tab no longer scrolls.
 - **Software — open:** the streaming finalizer in the storage-scale gate below, only if
   V7 shows saving the longest planned session still exceeds the agreed time or memory

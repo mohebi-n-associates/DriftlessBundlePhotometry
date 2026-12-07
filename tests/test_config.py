@@ -363,8 +363,12 @@ def test_start_delays_run_from_a_tenth_of_a_second_to_a_day(tmp_path: Path) -> N
         _recording(tmp_path, start="delayed", start_delay_s=86_401)
 
 
-def test_rwd_frame_rate_tops_out_at_120_hz_for_every_led_selection(tmp_path: Path) -> None:
-    from driftless_photometry.config import RWD_PROFILE
+def test_rwd_profile_caps_the_frame_rate_at_80_hz_for_two_leds_and_120_otherwise() -> None:
+    from driftless_photometry.config import RWD_PROFILE, Wavelength
 
+    pair = (Wavelength.CONTROL_410, Wavelength.GREEN_470)
     assert RWD_PROFILE.frame_rate_range_hz == (10.0, 120.0)
-    assert not hasattr(RWD_PROFILE, "frame_rate_caps_hz")
+    assert RWD_PROFILE.maximum_frame_rate_hz(pair) == 80.0
+    assert RWD_PROFILE.maximum_frame_rate_hz((Wavelength.GREEN_470, Wavelength.RED_560)) == 80.0
+    assert RWD_PROFILE.maximum_frame_rate_hz(RWD_PROFILE.wavelengths) is None
+    assert RWD_PROFILE.maximum_frame_rate_hz((Wavelength.CONTROL_410,)) is None

@@ -176,7 +176,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.6"
+    assert __version__ == "0.4.7"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2226,31 +2226,58 @@ def test_thinned_trace_history_still_draws_and_keeps_real_gaps(qtbot, tmp_path: 
     assert restart_s - 1 < gap < restart_s + pause_s + 1
 
 
-def test_gui_offers_every_rwd_led_selection_the_same_frame_rate_range(
-    qtbot, tmp_path: Path
-) -> None:
+def test_gui_caps_the_frame_rate_for_two_leds_and_restores_it(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    window.fps_spin.setValue(250)
-    assert window.fps_spin.value() == 120  # the range tops out at 120 Hz
+    window.fps_spin.setValue(120)
     window.exposure_max_button.click()
     exposure_at_120 = window.exposure_spin.value()
     checks = window._channel_controls["rwd"][0]
 
-    selections = (
-        {Wavelength.CONTROL_410, Wavelength.GREEN_470},  # held at 60 Hz before 0.4.6
-        {Wavelength.GREEN_470, Wavelength.RED_560},
-        {Wavelength.GREEN_470},
-        set(checks),
-    )
-    for selection in selections:
-        for wavelength, check in checks.items():
-            check.setChecked(wavelength in selection)
-        assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
-        assert window.exposure_spin.value() == pytest.approx(exposure_at_120)
-        assert "held at" not in window.camera_settings_hint.text()
-        assert window._build_config().camera.requested_fps == 120.0
+    checks[Wavelength.RED_560].setChecked(False)  # 410 + 470 nm alone
+    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (80, 80)
+    assert "held at 80 Hz" in window.camera_settings_hint.text()
+    assert window._build_config().camera.requested_fps == 80.0
+
+    checks[Wavelength.RED_560].setChecked(True)
+    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
+    assert window.exposure_spin.value() == pytest.approx(exposure_at_120)
+    assert "held at" not in window.camera_settings_hint.text()
+
+    # A rate chosen while capped is kept when the cap lifts.
+    checks[Wavelength.RED_560].setChecked(False)
+    window.fps_spin.setValue(40)
+    checks[Wavelength.RED_560].setChecked(True)
+    assert window.fps_spin.value() == 40
+
+    # 470 + 560 nm is held too; one LED keeps the full range.
+    window.fps_spin.setValue(120)
+    checks[Wavelength.CONTROL_410].setChecked(False)
+    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (80, 80)
+    checks[Wavelength.RED_560].setChecked(False)
+    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
+
+
+def test_gui_caps_a_loaded_two_led_configuration(qtbot, tmp_path: Path) -> None:
+    window = MainWindow(output_directory=tmp_path, default_fibers=1)
+    qtbot.addWidget(window)
+    window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
+    window.fps_spin.setValue(120)
+    window.exposure_max_button.click()
+    full = window._build_config()
+    checks = window._channel_controls["rwd"][0]
+
+    checks[Wavelength.RED_560].setChecked(False)
+    window.fps_spin.setMaximum(120)  # simulate an older settings file saved at 120 Hz
+    window.fps_spin.setValue(120)
+    two_led = window._build_config()
+    assert two_led.camera.requested_fps == 120.0
+
+    window._apply_configuration(two_led)
+    assert window.fps_spin.value() == 80
+    window._apply_configuration(full)
+    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
 
 
 def test_a_blank_animal_id_is_recorded_as_na(qtbot, tmp_path: Path) -> None:
