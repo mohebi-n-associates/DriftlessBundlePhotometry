@@ -8,6 +8,22 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.6 - 2026-12-07
+
+### Changed
+
+- **RWD frame rate goes up to 120 Hz for every LED selection.** The frame rate box now
+  accepts 10 to 120 Hz whichever LEDs are selected.
+  - 410 + 470 nm alone is no longer held at 60 Hz, and the frame rate no longer changes
+    when you select or deselect 560 nm.
+  - Rates above 120 Hz are no longer offered (the limit was 250 Hz). RWD settings saved
+    above 120 Hz are refused with "frame rate must be between 10 and 120 Hz"; lower the
+    rate in the file to load them.
+  - With 410 + 470 nm alone above about 60 Hz, a preview or recording can still stop
+    with "camera 1's first frame arrived too late to establish wavelength phase". On
+    the bench the first frame left under 3 ms of slack at 120 Hz. DBF never guesses the
+    wavelength; if you see this message, lower the frame rate or add 560 nm.
+
 ## 0.4.5 - 2026-12-01
 
 ### Fixed

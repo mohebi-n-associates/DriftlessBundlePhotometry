@@ -124,7 +124,7 @@ settings are unchanged. `profile_for(source)` picks the profile.
 | Intensity | `voltage_v`, 0–5 V | `power_percent`, 0–100 % |
 | Cameras | 1 | 2 (410/470 nm on camera 1, 560 nm on camera 2) |
 | Interleaved sets | any | one LED, 410+470, 470+560, or all three (no 410+560) |
-| Frame rate | any | whole hertz, 10–250 Hz (total trigger rate); the board truncates 1/fps to 10 µs steps (1 µs below 10 ms) |
+| Frame rate | any | whole hertz, 10–120 Hz for every LED selection (total trigger rate; the board itself accepts up to 250 Hz); the board truncates 1/fps to 10 µs steps (1 µs below 10 ms) |
 | Exposure | any | 500 µs to (1000 // fps) ms − 2.63 ms |
 | Sensor | any | full 728 × 544 Alvium 1800 U-040m |
 | TTL outputs | — | 4 |
