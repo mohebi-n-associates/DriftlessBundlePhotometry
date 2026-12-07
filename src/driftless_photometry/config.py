@@ -499,7 +499,9 @@ RWD_PROFILE = SystemProfile(
             set(_RWD_WAVELENGTHS),
         )
     ),
-    frame_rate_range_hz=(10.0, 250.0),
+    # The board accepts up to 250 Hz. DBF offers 120 Hz, the fastest rate with a long
+    # bench recording behind it (owner's decision, 0.4.7).
+    frame_rate_range_hz=(10.0, 120.0),
     integer_frame_rate=True,
     minimum_exposure_us=500.0,
     exposure_margin_us=2630.0,
@@ -518,9 +520,13 @@ RWD_PROFILE = SystemProfile(
     # frame's arrival proves its wavelength: it must arrive within one trigger period
     # plus one exposure of the start command. On the R821 the first frame took about
     # 5.6 ms beyond its exposure (11 ms at 120 Hz), leaving under 3 ms of slack at
-    # 120 Hz; 60 Hz leaves about 11 ms. Bench-derived margin, not a bench-tested cap.
+    # 120 Hz, where every preview failed on the rig; 90 Hz passed (2026-12-07).
+    # RWDSegmentTracker also bounds the first frame from later frames' camera
+    # timestamps. Two LEDs are held at 80 Hz, whichever pair (owner's decision, 0.4.7):
+    # 40 Hz per LED, the same as three LEDs at 120 Hz.
     frame_rate_caps_hz={
-        frozenset({Wavelength.CONTROL_410, Wavelength.GREEN_470}): 60.0,
+        frozenset({Wavelength.CONTROL_410, Wavelength.GREEN_470}): 80.0,
+        frozenset({Wavelength.GREEN_470, Wavelength.RED_560}): 80.0,
     },
 )
 

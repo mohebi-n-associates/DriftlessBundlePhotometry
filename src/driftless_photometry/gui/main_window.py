@@ -1657,9 +1657,9 @@ class MainWindow(QMainWindow):
     def _apply_frame_rate_cap(self, *_args: object) -> None:
         """Hold the frame rate under the cap of the selected LEDs, restoring it after.
 
-        RWD 410 + 470 nm alone start reliably only up to 60 Hz. Selecting them lowers a
-        faster rate to the cap and remembers the rate and exposure; deselecting them
-        restores both unless the operator changed the rate in between.
+        RWD runs two LEDs at up to 80 Hz. Selecting two lowers a faster rate to the cap
+        and remembers the rate and exposure; leaving that selection restores both
+        unless the operator changed the rate in between.
         """
 
         profile = self._active_profile
@@ -1703,9 +1703,8 @@ class MainWindow(QMainWindow):
             )
         if self._frame_rate_cap_hz is not None:
             text += (
-                f" With 410 + 470 nm alone the frame rate is held at {self._frame_rate_cap_hz} "
-                "Hz or below so each recording can prove which LED lit its first frame; "
-                "the earlier rate returns when 560 nm is selected again."
+                f" With two LEDs the frame rate is held at {self._frame_rate_cap_hz} Hz or "
+                "below; the earlier rate returns when one or three LEDs are selected."
             )
         self.camera_settings_hint.setText(
             text + " Raise the gain to find and focus the fiber face, then record at 0 dB."

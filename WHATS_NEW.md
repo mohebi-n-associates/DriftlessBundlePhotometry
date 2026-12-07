@@ -8,6 +8,34 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.7 - 2026-12-07
+
+### Changed
+
+- **RWD frame rate limits: 80 Hz with two LEDs, 120 Hz with one or three.**
+  - 410 + 470 nm alone is now held at 80 Hz instead of 60 Hz. 470 + 560 nm is held at
+    80 Hz too (it had no hold before). Both give 40 frames per second per LED, the
+    same as three LEDs at 120 Hz.
+  - As before, selecting two LEDs lowers a faster rate to the hold, with a note under
+    *Camera settings*, and the earlier rate and exposure return when you select one or
+    three LEDs, unless you changed the rate in between.
+  - Rates above 120 Hz are no longer offered (the limit was 250 Hz). RWD settings saved
+    above 120 Hz are refused with "frame rate must be between 10 and 120 Hz"; lower the
+    rate in the file to load them.
+
+### Fixed
+
+- **410 + 470 nm alone is less likely to fail at the start.** At 120 Hz a preview
+  stopped with "camera 1's first frame arrived too late to establish wavelength
+  phase", while 90 Hz worked (rig, 2026-12-07). DBF judged the first frame by when
+  Windows delivered it, which leaves little to spare at high rates. DBF now also uses
+  the camera's own timestamps on the next few frames: a frame cannot arrive before
+  it was exposed, so a later frame that arrives promptly proves when the first one was
+  exposed. Frames are held, not recorded, until that proof exists (at most 8 frames),
+  and a run that cannot be proven is still restarted; DBF never guesses a wavelength.
+  The message now reports how far the best frame was from the limit. Simulator-tested
+  only; not yet confirmed on the rig.
+
 ## 0.4.5 - 2026-12-01
 
 ### Fixed

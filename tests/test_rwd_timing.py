@@ -192,10 +192,36 @@ def test_tracker_flags_cameras_whose_first_frames_do_not_line_up(tmp_path: Path)
 def test_first_frame_loss_cannot_establish_a_false_phase(tmp_path: Path, lost_slots: int):
     plan = RWDExcitationPlan.from_config(_config(tmp_path, (W410, W470)))
     tracker = RWDSegmentTracker(plan, enabled_host_s=0.0)
-    frame = _frames(plan, range(6))[lost_slots]
-    result = tracker.observe(frame)
-    assert isinstance(result, RWDContinuityBreak)
-    assert "too late to establish wavelength phase" in result.reason
+    frames = _frames(plan, range(lost_slots, lost_slots + 8))
+
+    results = [tracker.observe(frame) for frame in frames]
+
+    # The frames are held as unproven, then the run breaks; none is ever confirmed.
+    assert all(isinstance(result, RWDSlotAssignment) for result in results[:-1])
+    assert tracker.phase_pending
+    assert isinstance(results[-1], RWDContinuityBreak)
+    assert "too late to establish wavelength phase" in results[-1].reason
+
+
+def test_a_late_first_delivery_is_proven_by_a_later_frames_camera_timestamp(tmp_path: Path):
+    config = _config(tmp_path, (W410, W470), requested_fps=120.0, exposure_us=5000)
+    plan = RWDExcitationPlan.from_config(config)
+    tracker = RWDSegmentTracker(plan, enabled_host_s=0.0)
+    # Every frame's exposure ends 1 ms after the earliest possible time. The host
+    # receives the first two 9 ms late and the third 6 ms late; one period is 8.333 ms.
+    first, second, third = (
+        RWDCameraFrame(f.camera_index, f.frame_id, f.camera_timestamp_ns, f.host_received_s + late)
+        for f, late in zip(
+            _frames(plan, range(3), host_offset_s=0.001), (0.009, 0.009, 0.006), strict=True
+        )
+    )
+
+    assert tracker.observe(first) == RWDSlotAssignment(0, W410)
+    assert tracker.phase_pending
+    assert tracker.observe(second) == RWDSlotAssignment(1, W470)
+    assert tracker.phase_pending
+    assert tracker.observe(third) == RWDSlotAssignment(2, W410)
+    assert not tracker.phase_pending
 
 
 def test_tracker_fails_when_the_board_period_differs_from_the_command(tmp_path: Path) -> None:
@@ -297,7 +323,7 @@ def test_brightness_check_stays_quiet_when_it_cannot_tell(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize(
     ("fps", "period_ms"),
-    [(10, 100.0), (15, 66.66), (20, 50.0), (30, 33.33), (120, 8.333), (250, 4.0)],
+    [(10, 100.0), (15, 66.66), (20, 50.0), (30, 33.33), (100, 10.0), (120, 8.333)],
 )
 def test_plan_uses_the_boards_measured_trigger_period(tmp_path: Path, fps, period_ms) -> None:
     plan = RWDExcitationPlan.from_config(
