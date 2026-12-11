@@ -155,6 +155,43 @@ def test_gui_failure_while_closing_cancels_the_close_and_is_shown(
     assert window._close_pending is False
 
 
+@pytest.mark.parametrize("answer", ["No", "Yes"])
+def test_gui_asks_before_a_close_stops_a_recording(
+    qtbot, tmp_path: Path, monkeypatch, answer: str
+) -> None:
+    class RunningThread:
+        def isRunning(self) -> bool:
+            return True
+
+    class StopTrackingWorker:
+        stop_requested = False
+
+        def request_stop(self) -> None:
+            self.stop_requested = True
+
+    asked: list[str] = []
+
+    def question(_parent, title, _text, _buttons, _default):
+        asked.append(title)
+        return getattr(QMessageBox.StandardButton, answer)
+
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(question))
+    window = MainWindow(output_directory=tmp_path, confirm_close_while_recording=True)
+    qtbot.addWidget(window)
+    worker = StopTrackingWorker()
+    window._thread, window._worker, window._operation_kind = RunningThread(), worker, "recording"
+    event = QCloseEvent()
+
+    window.closeEvent(event)
+
+    assert asked == ["Stop the recording?"]
+    assert event.isAccepted() is False
+    assert worker.stop_requested is (answer == "Yes")
+    assert window._close_pending is (answer == "Yes")
+    window._thread = window._worker = None
+    window._close_pending = False
+
+
 def test_gui_presents_structured_finalization_progress(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path)
     qtbot.addWidget(window)
@@ -200,7 +237,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.32"
+    assert __version__ == "0.4.33"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
