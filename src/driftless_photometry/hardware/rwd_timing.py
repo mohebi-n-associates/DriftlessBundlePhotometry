@@ -18,7 +18,9 @@ hardware; ``rwd_rig`` drives the hardware.
 
 from __future__ import annotations
 
+import bisect
 import math
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
@@ -438,6 +440,10 @@ class RWDAlignedEdge:
     session_s: float
 
 
+_RECENT_EDGES = 4096
+"""Edges remembered to recognise a board retransmission, however late it arrives."""
+
+
 @dataclass(slots=True)
 class _PendingEdge:
     received: RWDInputEdge
@@ -482,6 +488,12 @@ class RWDTTLClock:
         self.offset_s: float | None = None
         """Board time of session zero, in seconds, once frozen."""
         self.edges_used = 0
+        self.duplicate_edges = 0
+        """Exact repeats of a recent edge (board retransmissions), dropped."""
+        self.late_edges = 0
+        """Edges that arrived after a later one; placed by their own tick."""
+        self._recent: deque[tuple[int, str, int]] = deque()
+        self._recent_set: set[tuple[int, str, int]] = set()
         self.anchor_distance_s = 0.0
         """Host-time distance between the edge and frame that set the offset."""
         self._unwrapper = TickUnwrapper(32)
@@ -500,11 +512,33 @@ class RWDTTLClock:
             while self._frames and self._frames[0][0] < oldest:
                 del self._frames[0]
 
-    def add_edge(self, edge: RWDInputEdge, host_s: float) -> None:
-        """Queue one edge; raises ValueError if board ticks go backwards."""
+    def add_edge(self, edge: RWDInputEdge, host_s: float) -> bool:
+        """Queue one edge; False if it repeats a recent edge exactly (a retransmission).
 
-        tick_us = self._unwrapper.unwrap(edge.tick_ms) * 1000
-        self._pending.append(_PendingEdge(edge, tick_us, host_s))
+        An edge whose tick is earlier than one already received (a retransmission whose
+        first copy was corrupted, or a repeat outside the transport's message window)
+        is placed by its own board tick rather than stopping the recording.
+        """
+
+        try:
+            tick_us = self._unwrapper.unwrap(edge.tick_ms) * 1000
+        except ValueError:
+            tick_us = self._unwrapper.unwrap_earlier(edge.tick_ms) * 1000
+            late = True
+        else:
+            late = False
+        identity = (edge.line, edge.edge, tick_us)
+        if identity in self._recent_set:
+            self.duplicate_edges += 1
+            return False
+        self._recent.append(identity)
+        self._recent_set.add(identity)
+        while len(self._recent) > _RECENT_EDGES:
+            self._recent_set.discard(self._recent.popleft())
+        if late:
+            self.late_edges += 1
+        bisect.insort(self._pending, _PendingEdge(edge, tick_us, host_s), key=lambda p: p.tick_us)
+        return True
 
     def release(self, host_now_s: float, *, final: bool = False) -> tuple[RWDAlignedEdge, ...]:
         """Return edges that can be placed on the session clock, freezing the offset."""

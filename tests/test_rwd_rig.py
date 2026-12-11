@@ -417,6 +417,52 @@ def test_rwd_rig_handles_retransmitted_and_out_of_run_ttl_edges(tmp_path: Path) 
     assert "may not be reported" in events["rwd_sequencer_restart"]
 
 
+def test_rwd_rig_keeps_recording_when_a_ttl_edge_arrives_after_a_later_one(
+    tmp_path: Path,
+) -> None:
+    from driftless_photometry.hardware.rwd_controller_protocol import (
+        RWDFunction,
+        RWDMessage,
+        RWDMessageType,
+        encode_rwd_message,
+    )
+
+    bench = Bench(_config(tmp_path, requested_fps=20.0, exposure_us=10000))
+
+    def edge_frame(sequence: int, tick: int, rising: bool) -> bytes:
+        data = bytes([0]) + tick.to_bytes(4, "big") + bytes([0 if rising else 1])
+        message = RWDMessage(RWDMessageType.REPLY, sequence, RWDFunction.INPUT_EDGE, data)
+        return encode_rwd_message(message)
+
+    def setup(cams):
+        original = cams.get
+        calls = {"n": 0}
+
+        def get(timeout):
+            calls["n"] += 1
+            if calls["n"] == 40:
+                tick = bench.board.tick_ms(bench.clock.now_s)
+                corrupted = bytearray(edge_frame(900, tick - 5, True))
+                corrupted[10] ^= 0xFF  # edge A's first copy is damaged on the wire
+                bench.board.inject_raw(bytes(corrupted))
+                bench.board.inject_raw(edge_frame(901, tick - 2, False))  # edge B
+                bench.board.inject_raw(edge_frame(900, tick - 5, True))  # A, resent
+            return original(timeout)
+
+        cams.get = get
+
+    bench.pending_setup = setup
+
+    packets = bench.run(3.0)  # before 0.4.23: "TTL ticks went backwards", aborted
+
+    edges = [edge for packet in packets for edge in packet.ttl_edges]
+    assert [edge.edge for edge in edges] == ["rising", "falling"]
+    assert edges[0].controller_tick_us < edges[1].controller_tick_us
+    assert any(e.event == "rwd_ttl_edge_out_of_order" for e in events_of(packets))
+    assert len(frames_of(packets)) > 50
+    bench.assert_all_off()
+
+
 def test_rwd_rig_does_not_restart_when_the_host_falls_behind(tmp_path: Path) -> None:
     bench = Bench(_config(tmp_path, requested_fps=50.0))
     received = []

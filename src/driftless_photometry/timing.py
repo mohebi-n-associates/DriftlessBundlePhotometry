@@ -51,6 +51,20 @@ class TickUnwrapper:
         self._previous = raw_tick
         return raw_tick + self._wraps * self._modulus
 
+    def unwrap_earlier(self, raw_tick: int) -> int:
+        """Unwrap a tick that arrived after a later one, without moving forward.
+
+        For a reading delivered out of order: it belongs to the current wrap unless it
+        lies more than half the timer range behind the latest reading.
+        """
+
+        if not 0 <= raw_tick < self._modulus:
+            raise ValueError("raw tick is outside timer range")
+        wraps = self._wraps
+        if self._previous is not None and raw_tick > self._previous + self._half_modulus:
+            wraps -= 1  # from just before the latest wrap
+        return raw_tick + max(wraps, 0) * self._modulus
+
 
 @dataclass(slots=True)
 class LinearClockMapper:

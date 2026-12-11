@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.23 - 2026-12-11
+
+### Fixed
+
+- **RWD: a TTL edge that arrives late no longer stops the recording.** If the board's
+  first message for an edge was damaged on the cable, its repeat arrived after the next
+  edge, and DBF stopped the recording with "TTL ticks went backwards". The same
+  happened when the board repeated an edge after a long pause and DBF no longer
+  recognised the repeat. Late edges are now placed by the board's own time stamp, with
+  an `rwd_ttl_edge_out_of_order` event, and exact repeats are recorded once, counted
+  in an `rwd_ttl_edges_repeated` event. Simulator-tested only.
+
 ## 0.4.22 - 2026-12-11
 
 ### Fixed
