@@ -128,9 +128,37 @@ def _config_from_document(
         values, notice = _migrate_v2_source(values, source_name)
         warnings.append(notice)
     try:
-        return SessionConfig.model_validate(values), warnings
+        config = SessionConfig.model_validate(values)
     except ValidationError as error:
         raise ValueError(f"{source_name} contains invalid settings: {error}") from error
+    ignored = _unknown_keys(values, config.model_dump(mode="json"))
+    if ignored:
+        # Unknown keys are ignored, so a misspelled one silently became the default.
+        warnings.append(
+            f"{source_name} has setting(s) DBF does not recognise, which were ignored "
+            f"(check the spelling): {', '.join(ignored)}"
+        )
+    return config, warnings
+
+
+def _unknown_keys(given: object, known: object, path: str = "") -> list[str]:
+    """Keys in ``given`` that the validated settings ``known`` do not contain."""
+
+    if isinstance(given, dict) and isinstance(known, dict):
+        found: list[str] = []
+        for key, value in given.items():
+            where = f"{path}.{key}" if path else str(key)
+            if key not in known:
+                found.append(where)
+            else:
+                found.extend(_unknown_keys(value, known[key], where))
+        return found
+    if isinstance(given, list) and isinstance(known, list):
+        found = []
+        for index, (value, kept) in enumerate(zip(given, known, strict=False)):
+            found.extend(_unknown_keys(value, kept, f"{path}[{index}]"))
+        return found
+    return []
 
 
 def _migrate_v2_source(values: dict[str, Any], source_name: str) -> tuple[dict[str, Any], str]:

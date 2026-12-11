@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.54** · [What's new](WHATS_NEW.md)
+**Version 0.4.55** · [What's new](WHATS_NEW.md)
 
 Driftless Bundle Photometry (DBF) records multichannel fiber photometry from a camera
 imaging the face of a fiber bundle. It interleaves the excitation LEDs, measures each

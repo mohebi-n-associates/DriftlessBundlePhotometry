@@ -239,3 +239,32 @@ def test_v2_rwd_settings_rescale_circles_that_do_not_fit_the_rwd_sensor(tmp_path
         assert roi.radius_px == pytest.approx(kept.radius_px * 0.5)
         assert roi.camera2_center_x_px == roi.center_x_px
     assert "rescaled to the 728x544 RWD sensor" in warnings[0]
+
+
+def test_misspelled_settings_keys_are_reported_not_silently_ignored(tmp_path: Path) -> None:
+    import json
+
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.settings import export_settings, import_settings_with_warnings
+
+    path = export_settings(tmp_path / "rig.json", demo_config(tmp_path, fiber_count=2))
+    document = json.loads(path.read_text(encoding="utf-8"))
+    document["settings"]["recording_duration"] = 3600  # should be recording_duration_s
+    document["settings"]["camera"]["exposure"] = 20_000
+    document["settings"]["rois"][1]["radius"] = 30
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    _config, warnings = import_settings_with_warnings(path)
+
+    (warning,) = warnings
+    assert "recording_duration" in warning and "camera.exposure" in warning
+    assert "rois[1].radius" in warning
+
+
+def test_saved_settings_round_trip_without_unknown_key_warnings(tmp_path: Path) -> None:
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.settings import export_settings, import_settings_with_warnings
+
+    for system in ("custom", "rwd"):
+        path = export_settings(tmp_path / f"{system}.json", demo_config(tmp_path, system=system))
+        assert import_settings_with_warnings(path)[1] == []
