@@ -84,8 +84,8 @@ known, and DBF assumes 10 ms. A wrong step shows up as a camera clock far outsid
 
 ### V3. Restart path on hardware
 
-No restart has happened naturally on the bench, so this path has only run in
-simulation.
+Unrequested restarts have happened on the bench (103 in the 2.5 h, 120 Hz run of
+2026-10-21), but this check of requested restarts has only run in simulation.
 
 - **Setup:**
   - Output 1 runs one continuous train (for example 5 Hz, 50 ms, started with the

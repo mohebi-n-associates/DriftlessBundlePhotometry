@@ -4,9 +4,9 @@
 against OFRS's own encoder. Bench tests on 2026-10-20 confirmed the framing, CRC,
 escaping, acknowledgements, version handshake, model query, controller heartbeat, LED
 power and enable, continuous and three-LED interleaved modes, and the sequencer
-enable that starts and stops excitation (see [Bench evidence](#bench-evidence)). No DBF
-product code sends commands to RWD hardware yet. Timing units and everything not
-marked "bench" below remain unconfirmed.
+enable that starts and stops excitation (see [Bench evidence](#bench-evidence)). DBF
+drives RWD hardware directly through `RWDRig` (bench-checked on one R821 since
+2026-10-20). Everything not marked "bench" below remains unconfirmed.
 
 ## Decision
 
@@ -146,8 +146,8 @@ the calibration view's camera selector shows camera 2 so it can be placed.
 
 `RWDSourceConfig.ttl_outputs` lists pulse trains (frequency in 0.01 Hz steps up to
 655.35 Hz, pulse width in ms, shorter than the period) for any of the four BNC
-outputs. The rig configures and enables them after the board settings and before
-the sequencer starts. The transport's off sequence disables all four outputs at
+outputs. The rig configures and enables them right after it starts the sequencer
+(outputs were bench-checked only with the sequencer running). The transport's off sequence disables all four outputs at
 the end. Whether outputs pause while the sequencer restarts is a bench item.
 
 Settings v2 files for the removed TCP bridge migrate as follows:
@@ -165,7 +165,8 @@ Settings v2 files for the removed TCP bridge migrate as follows:
 `RWDRig` is the RWD `RigSource`. One `packets()` call owns the controller and the
 cameras for a session. Its tests run against `SimulatedRWDBoard` and
 `SimulatedRWDCameras` (`hardware/rwd_rig_simulator.py`), which reproduce the bench
-behavior on a virtual clock. Nothing below has run on hardware yet; part 5 does that.
+behavior on a virtual clock. The bench runs in [Bench evidence](#bench-evidence) exercised
+it on one R821; paths still unproven on hardware are listed under what remains open.
 
 **Session lifecycle.**
 
@@ -250,7 +251,7 @@ of frames discarded. The board reports no TTL edges while its sequencer is stopp
 and that event says so.
 
 Three consecutive restarts without a recorded frame raise `CAMERA_DISCONNECT`. A
-fitted trigger period more than 0.2 % off the command raises `CLOCK_DISCONTINUITY`
+fitted trigger period more than 0.02 % off the command raises `CLOCK_DISCONTINUITY`
 rather than drifting. That would happen, for example, if firmware rounded 30 Hz to a
 33 ms period.
 
@@ -396,8 +397,9 @@ hardware):
 
 - The absolute TTL-to-exposure offset error. It needs a reference signal tied to the
   exposures, such as a camera's exposure-active output wired to a board input.
-- Restarts on hardware. No run so far broke continuity, so the restart path, and the
-  start-delay check after a restart, have only run in simulation.
+- Requested restarts on hardware. Unrequested restarts have happened on the bench (103
+  in the 2.5 h, 120 Hz run of 2026-10-21, after camera frame skips), but the requested
+  restart path and the start-delay check after it are validated only in simulation.
 - Whether TTL outputs pause while the sequencer restarts.
 
 ## Recovered system architecture
@@ -683,7 +685,8 @@ frame rate, with the operator watching. The LEDs were off after every run.
     66.660 ms. The board truncates 1/fps to whole 10 µs steps.
   - DBF now uses that period. A repeat 30 Hz run then showed only the same −24 ppm
     crystal offset, with residuals within 3.7 µs.
-  - The trigger-period sanity check was tightened from 0.2 % to 0.05 %.
+  - The trigger-period sanity check was tightened from 0.2 % to 0.05 % (it is 0.02 % in
+    the current code).
 - **Start delay:** from the enable command to the first frame, 10.6–11.5 ms at 20, 30,
   and 50 Hz with a 10 ms exposure. That leaves about 1 ms for board start and camera
   readout.
