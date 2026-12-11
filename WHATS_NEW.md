@@ -8,6 +8,26 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.41 - 2026-12-11
+
+### Changed
+
+- **Custom timing controller link (simulator-only for now): the safety handshake is
+  enforced on DBF's side.** The planned controller protocol required DBF to wait for
+  the controller's answer to its greeting, have each configuration acknowledged before
+  arming, and exchange heartbeats so a silent controller is noticed. The code sent the
+  greeting and nothing more. Now:
+  - DBF waits for the controller's ready reply, which must name the protocol version
+    and firmware.
+  - Each configuration must be acknowledged before arming.
+  - Heartbeats are sent twice a second, and a controller silent for 2 s is reported as
+    disconnected.
+  - TTL edges may arrive while waiting for a TTL start.
+  - A controller that restarts mid-session is reported as an error.
+
+  `docs/controller-protocol.md` now matches the code. No firmware implements this
+  protocol yet.
+
 ## 0.4.40 - 2026-12-11
 
 ### Fixed

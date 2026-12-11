@@ -1,4 +1,3 @@
-import sys
 import zlib
 
 import pytest
@@ -75,24 +74,34 @@ def test_decoder_skips_noise_before_a_line_and_bounds_its_buffer() -> None:
 
 def test_controller_lifecycle_guard_defaults_to_safe_led_state() -> None:
     guard = ControllerLifecycleGuard()
+    ready = ControllerMessage(MessageType.READY, 0, {"protocol_version": 1, "firmware": "t"})
     assert guard.leds_must_be_off
-    assert guard.observe(_message(MessageType.READY)) is ControllerState.READY
+    assert guard.observe(ready) is ControllerState.READY
+    with pytest.raises(ProtocolError, match="invalid controller transition"):
+        guard.observe(_message(MessageType.ARM))  # arming needs an accepted configuration
+    assert guard.observe(_message(MessageType.ACK)) is ControllerState.CONFIGURED
     assert guard.observe(_message(MessageType.ARM)) is ControllerState.ARMED
+    assert guard.observe(_message(MessageType.TTL)) is ControllerState.ARMED  # TTL start
     assert guard.observe(_message(MessageType.START)) is ControllerState.RUNNING
     assert not guard.leds_must_be_off
     assert guard.observe(_message(MessageType.EXPOSURE)) is ControllerState.RUNNING
     assert guard.observe(_message(MessageType.TTL)) is ControllerState.RUNNING
-    assert guard.observe(_message(MessageType.STOP)) is ControllerState.READY
+    assert guard.observe(_message(MessageType.STOP)) is ControllerState.CONFIGURED
     assert guard.leds_must_be_off
     with pytest.raises(ProtocolError, match="invalid controller transition"):
         guard.observe(_message(MessageType.START))
-    guard.observe(_message(MessageType.ERROR))
-    assert guard.leds_must_be_off
-    guard.disconnected()
-    assert guard.state is ControllerState.DISCONNECTED
+    with pytest.raises(ProtocolError, match="restarted"):
+        guard.observe(_message(MessageType.HELLO))
+    assert guard.state is ControllerState.ERROR
+    assert guard.observe(ready) is ControllerState.READY  # handshake again after a reset
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="non-Windows boundary test")
+def test_guard_refuses_a_ready_without_version_and_firmware() -> None:
+    guard = ControllerLifecycleGuard()
+    with pytest.raises(ProtocolError, match="protocol version 1"):
+        guard.observe(ControllerMessage(MessageType.READY, 0, {"protocol_version": 2}))
+
+
 def test_thorlabs_sdk_is_lazy_and_fails_helpfully_off_windows() -> None:
     status = sdk_status()
     assert status.platform_supported is False

@@ -34,6 +34,7 @@ class MessageType(StrEnum):
 class ControllerState(StrEnum):
     DISCONNECTED = "DISCONNECTED"
     READY = "READY"
+    CONFIGURED = "CONFIGURED"
     ARMED = "ARMED"
     RUNNING = "RUNNING"
     ERROR = "ERROR"
@@ -158,8 +159,29 @@ class MessageStreamDecoder:
         return tuple(results)
 
 
+_GUARD_TRANSITIONS: dict[tuple[ControllerState, MessageType], ControllerState] = {
+    (ControllerState.DISCONNECTED, MessageType.READY): ControllerState.READY,
+    (ControllerState.ERROR, MessageType.READY): ControllerState.READY,
+    (ControllerState.READY, MessageType.ACK): ControllerState.CONFIGURED,
+    (ControllerState.CONFIGURED, MessageType.ACK): ControllerState.CONFIGURED,
+    (ControllerState.CONFIGURED, MessageType.ARM): ControllerState.ARMED,
+    (ControllerState.ARMED, MessageType.START): ControllerState.RUNNING,
+    (ControllerState.ARMED, MessageType.STOP): ControllerState.CONFIGURED,
+    (ControllerState.RUNNING, MessageType.STOP): ControllerState.CONFIGURED,
+}
+
+
 class ControllerLifecycleGuard:
-    """Reject unsafe or out-of-order controller state notifications."""
+    """Follow the controller's reported state and reject unsafe or out-of-order reports.
+
+    Only messages from the controller are observed. It answers the host's ``HELLO``
+    with ``READY`` (carrying its protocol version and firmware identity), accepts a
+    configuration with an ``ACK`` naming the CONFIG's sequence, and confirms ``ARM``,
+    ``START``, and ``STOP`` by sending the same type. Arming needs an acknowledged
+    configuration. TTL edges may arrive while armed (a TTL start condition) or running;
+    exposures only while running. A ``HELLO`` from the controller after the handshake
+    means it restarted, which is an error.
+    """
 
     def __init__(self) -> None:
         self.state = ControllerState.DISCONNECTED
@@ -169,30 +191,35 @@ class ControllerLifecycleGuard:
         return self.state is not ControllerState.RUNNING
 
     def observe(self, message: ControllerMessage) -> ControllerState:
-        transitions = {
-            (ControllerState.DISCONNECTED, MessageType.READY): ControllerState.READY,
-            (ControllerState.READY, MessageType.ACK): ControllerState.READY,
-            (ControllerState.READY, MessageType.ARM): ControllerState.ARMED,
-            (ControllerState.ARMED, MessageType.START): ControllerState.RUNNING,
-            (ControllerState.ARMED, MessageType.STOP): ControllerState.READY,
-            (ControllerState.RUNNING, MessageType.STOP): ControllerState.READY,
-        }
-        if message.message_type is MessageType.ERROR:
+        kind = message.message_type
+        if kind is MessageType.ERROR:
             self.state = ControllerState.ERROR
             return self.state
-        if message.message_type in {MessageType.HELLO, MessageType.HEARTBEAT}:
+        if kind is MessageType.HEARTBEAT:
             return self.state
-        if message.message_type in {MessageType.EXPOSURE, MessageType.TTL}:
-            if self.state is not ControllerState.RUNNING:
+        if kind is MessageType.HELLO:
+            if self.state is not ControllerState.DISCONNECTED:
+                self.state = ControllerState.ERROR
+                raise ProtocolError("controller sent HELLO after the handshake; it restarted")
+            return self.state
+        if kind is MessageType.READY:
+            version = message.payload.get("protocol_version")
+            if version != PROTOCOL_VERSION or not message.payload.get("firmware"):
                 raise ProtocolError(
-                    f"received {message.message_type} while controller is {self.state}"
+                    f"controller READY must name protocol version {PROTOCOL_VERSION} and its "
+                    f"firmware; got {message.payload}"
                 )
+        if kind is MessageType.TTL:
+            if self.state not in {ControllerState.ARMED, ControllerState.RUNNING}:
+                raise ProtocolError(f"received TTL while controller is {self.state}")
             return self.state
-        target = transitions.get((self.state, message.message_type))
+        if kind is MessageType.EXPOSURE:
+            if self.state is not ControllerState.RUNNING:
+                raise ProtocolError(f"received EXPOSURE while controller is {self.state}")
+            return self.state
+        target = _GUARD_TRANSITIONS.get((self.state, kind))
         if target is None:
-            raise ProtocolError(
-                f"invalid controller transition: {self.state} + {message.message_type}"
-            )
+            raise ProtocolError(f"invalid controller transition: {self.state} + {kind}")
         self.state = target
         return self.state
 

@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.40** · [What's new](WHATS_NEW.md)
+**Version 0.4.41** · [What's new](WHATS_NEW.md)
 
 ## Before long recordings: prepare the acquisition PC
 
@@ -86,8 +86,10 @@ demo are cross-platform. See [Installation](#installation).
   v1 and v2 files migrate explicitly with a visible warning.
 - A raw uint16 reference frame and fixed-scale ROI-annotated diagnostic view for
   every wavelength observed in a recording are saved inside each ROI NWB file.
-- Versioned/checksummed controller protocol, fail-safe lifecycle guard, and
-  single-owner serial transport that sends a best-effort `STOP` on close.
+- Host side of the planned Custom timing controller's versioned, checksummed protocol:
+  a lifecycle guard, handshake and configuration acknowledgement, heartbeat and
+  watchdog, and a best-effort `STOP` on close. No firmware implements it yet, so the
+  Custom system records only from the simulator.
 - Lazy Thorlabs SDK detection that does not break simulator mode on macOS.
 
 The CS505MU camera transport, serial controller transport, controller firmware, and
