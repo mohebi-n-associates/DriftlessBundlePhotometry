@@ -1040,3 +1040,24 @@ def test_frames_above_the_bit_depth_are_reported_once(tmp_path: Path) -> None:
     with NWBHDF5IO(result.reports[0].path, mode="r", load_namespaces=True) as io:
         events = io.read().events["system_events"].to_dataframe()
     assert list(events["event"]).count("camera_values_over_bit_depth") == 1
+
+
+def test_a_note_for_an_roi_that_is_not_enabled_is_refused(tmp_path: Path) -> None:
+    payload = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24).model_dump()
+    payload["rois"][1]["enabled"] = False
+    config = SessionConfig.model_validate(payload)
+    engine = AcquisitionEngine()
+    outcomes: list[object] = []
+
+    def note(progress) -> None:
+        if progress.frame_count == 3:
+            outcomes.append(engine.add_note("good", ("fiber_01",)))
+            try:
+                engine.add_note("lost", ("fiber_02",))
+            except ValueError as error:
+                outcomes.append(str(error))
+
+    engine.run(config, SimulatedRig(config), duration_s=0.5, on_progress=note)
+
+    assert outcomes[0] is True
+    assert "not enabled: fiber_02" in outcomes[1]  # reached no file before 0.4.57

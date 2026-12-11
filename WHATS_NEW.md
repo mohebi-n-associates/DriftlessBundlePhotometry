@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.57 - 2026-12-11
+
+### Fixed
+
+- **A note can no longer be filed under an ROI that saves no file.** Through the
+  programming interface, a note could name an ROI that was turned off or did not
+  exist. It was accepted and then saved nowhere. Such notes are now refused with the
+  ROI named. The desktop app already offered only enabled ROIs, so its behaviour is
+  unchanged.
+
 ## 0.4.56 - 2026-12-11
 
 ### Fixed
