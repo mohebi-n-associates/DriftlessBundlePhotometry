@@ -431,8 +431,10 @@ class SessionSpool:
                     elif isinstance(work, _EventMarkWork):
                         self._write_line(mark_file, asdict(work.mark), "event_mark_count")
                     elif isinstance(work, _StartTimeWork):
+                        # The rig reports UTC; keep the recording's own time zone.
+                        zone = self.config.session_start_time.tzinfo
                         self.config = self.config.model_copy(
-                            update={"session_start_time": work.value}
+                            update={"session_start_time": work.value.astimezone(zone)}
                         )
                         _atomic_write_json(
                             self.path / "config.json", self.config.model_dump(mode="json")
@@ -557,6 +559,7 @@ class SessionSpool:
         new_images = first_chunk or len(self._manifest["wavelength_images"]) != images_before
         if new_images:
             self._write_manifest()
+            self._last_manifest_write_s = time.monotonic()
         entry = {"file": f"chunks/{chunk_name}", "count": len(items), "sha256": checksum}
         with (self.path / _CHUNK_INDEX).open("a", encoding="utf-8") as index:
             index.write(json.dumps(entry, separators=(",", ":")) + "\n")
@@ -567,7 +570,7 @@ class SessionSpool:
         # The fsynced chunk index is authoritative; the manifest's counts may lag it by up
         # to a second, which recovery tolerates, so rewrite it at most once a second.
         now = time.monotonic()
-        if new_images or now - self._last_manifest_write_s >= 1.0:
+        if now - self._last_manifest_write_s >= 1.0:
             self._write_manifest()
             self._last_manifest_write_s = now
 

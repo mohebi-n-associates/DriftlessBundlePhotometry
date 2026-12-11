@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.62** · [What's new](WHATS_NEW.md)
+**Version 0.4.63** · [What's new](WHATS_NEW.md)
 
 Driftless Bundle Photometry (DBF) records multichannel fiber photometry from a camera
 imaging the face of a fiber bundle. It interleaves the excitation LEDs, measures each
@@ -311,7 +311,11 @@ recording.
   keep it with **Set as default**). Files go to `<Animal ID>/<YYYY-MM-DD>/Photometry/` inside it:
   that animal's NWB files, named `<Animal ID>_<Brain region>_<ROI label>_<date>_<time>.nwb`,
   with the session's log, settings, and ROI maps beside them. A blank animal ID is
-  saved as `NA`. Dates and times are the recording's local start.
+  saved as `NA`. Dates and times are the recording's start in the recording computer's
+  time zone, so a recording recovered elsewhere keeps its names. Windows device names
+  (`CON`, `NUL`, `COM1` …) cannot be animal IDs. A recording whose file names or paths
+  would be too long for the file system (255 characters a name; 259 a path on Windows)
+  is refused before it starts.
 - **Settings:** `Documents\Driftless Bundle Photometry` holds `default_settings.json`
   (**Set as default**), `ui_preferences.json` (theme and the startup update check),
   and `logs\dbf-errors.log`.

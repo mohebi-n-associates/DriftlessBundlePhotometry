@@ -3796,7 +3796,9 @@ class MainWindow(QMainWindow):
             experimenter=self.experimenter_edit.text().strip(),
             output_directory=output,
             recording_duration_s=self.duration_spin.value(),
-            session_start_time=started,
+            # In this computer's time zone, so file names keep their date and time when
+            # the recording is recovered elsewhere.
+            session_start_time=started.astimezone(),
             source=source,
             camera=self._camera_from_controls(),
             channels=channels,

@@ -112,7 +112,12 @@ def recover_session_spool(
     if loaded.skipped_chunks:
         keep_spool = True
     # A spool from before 0.4.4 sits in <root>/<session ID>/; recover it under the root.
-    loaded = replace(loaded, config=without_session_folder(loaded.config))
+    recorded_by = (
+        loaded.data.runtime_provenance.application_version
+        if loaded.schema_version >= 2 and loaded.data.runtime_provenance is not None
+        else "0.1.6"  # schema 1 spools came from 0.1.6 or earlier
+    )
+    loaded = replace(loaded, config=without_session_folder(loaded.config, recorded_by))
     inspection = SpoolInspection(
         path=loaded.path,
         session_id=loaded.config.session_id,

@@ -80,6 +80,8 @@ def test_spool_commits_and_round_trips(tmp_path: Path, raw_capture: bool) -> Non
         config,
         chunk_size=2,
         queue_size=4,
+        # A small queue, but not a backpressure test: slow CI disks may take seconds.
+        submit_timeout_s=30.0,
         runtime_provenance=provenance,
     )
     images = _submit_frames(spool, 5)
