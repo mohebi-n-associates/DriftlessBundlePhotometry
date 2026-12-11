@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.39 - 2026-12-11
+
+### Fixed
+
+- **Power meter: devices are released, and over-range readings refused.**
+  - An instrument that did not answer DBF's identity query was left open, which can
+    lock it until DBF closes. It is now closed.
+  - A failure listing VISA instruments, or setting up the meter, is now reported as
+    "power meter unavailable" and releases the connection.
+  - A reading the meter marks as over-range (9.91E+37) was averaged into the LED power
+    as if it were watts; it is now refused with a message to check the sensor.
+- **Custom controller link (not yet used by recordings): a failed greeting releases
+  the COM port.** If sending the first message failed, the port stayed held until DBF
+  closed.
+
 ## 0.4.38 - 2026-12-11
 
 ### Fixed
