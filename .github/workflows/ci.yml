@@ -91,3 +91,83 @@ jobs:
           --wheel-dir wheelhouse
           --mode ${{ matrix.mode }}
           --expected-version $(python tools/release.py version)
+
+  windows-frozen-app:
+    # Freezing problems (a new dynamic import PyInstaller misses, say) and installer
+    # upgrade regressions used to surface only while publishing a release.
+    name: Windows frozen app and installer upgrade
+    # Not when release.yml calls this workflow: the release being published has no
+    # installer yet to upgrade from, and release.yml builds and tests its own.
+    if: >-
+      github.event_name == 'pull_request'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: "1"
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Install application, hardware libraries, and freezer
+        run: python -m pip install --upgrade pip && python -m pip install ".[gui,rwd,power-meter,release]"
+      - name: Create multi-resolution Windows icon
+        run: >-
+          python tools/make_windows_icon.py
+          src/driftless_photometry/gui/assets/driftless-photometry.png
+          build/windows/driftless-photometry.ico
+      - name: Freeze the self-contained desktop application
+        run: python -m PyInstaller --noconfirm --clean packaging/windows/DriftlessBundlePhotometry.spec
+      - name: Smoke-test the frozen application
+        shell: pwsh
+        run: |
+          $exe = "dist/DriftlessBundlePhotometry/DriftlessBundlePhotometry.exe"
+          $desktop = Start-Process -FilePath $exe -ArgumentList "--desktop-smoke" -Wait -PassThru
+          if ($desktop.ExitCode -ne 0) { throw "Frozen desktop smoke exited with $($desktop.ExitCode)" }
+          $outputDir = Join-Path $env:RUNNER_TEMP "dbf-frozen-acquisition"
+          $headless = Start-Process -FilePath $exe `
+            -ArgumentList "--headless", "--duration", "0.04", "--fibers", "1", "--output", $outputDir `
+            -Wait -PassThru
+          if ($headless.ExitCode -ne 0) { throw "Frozen acquisition exited with $($headless.ExitCode)" }
+          if ((Get-ChildItem $outputDir -Recurse -Filter "*.nwb").Count -ne 1) {
+            throw "Frozen acquisition smoke did not create exactly one NWB file"
+          }
+      - name: Compile the per-user installer
+        shell: pwsh
+        run: |
+          $version = python tools/release.py version
+          $compiler = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6/ISCC.exe"
+          & $compiler `
+            "/DAppVersion=$version" `
+            "/DSourceDir=$((Resolve-Path 'dist/DriftlessBundlePhotometry').Path)" `
+            "/DOutputDir=$((New-Item -ItemType Directory -Force 'release-assets').FullName)" `
+            "/DIconFile=$((Resolve-Path 'build/windows/driftless-photometry.ico').Path)" `
+            "packaging/windows/DriftlessBundlePhotometry.iss"
+          if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with code $LASTEXITCODE" }
+      - name: Upgrade over the latest published installer, launch, and uninstall
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP "dbf-upgrade-smoke"
+          $previous = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "previous")
+          gh release download --repo "${{ github.repository }}" --pattern "*-Windows-x64-Setup.exe" --dir $previous
+          if ($LASTEXITCODE -ne 0) { throw "Could not download the latest published installer" }
+          foreach ($installer in @((Get-Item "$previous/*.exe"), (Get-Item "release-assets/*.exe"))) {
+            $run = Start-Process $installer.FullName `
+              -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$installDir" `
+              -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "$($installer.Name) exited with $($run.ExitCode)" }
+          }
+          # 0.4.5's fix: an upgrade must leave exactly one copy of DBF's package metadata.
+          $metadata = Get-ChildItem (Join-Path $installDir "_internal") -Directory `
+            -Filter "driftless_bundle_photometry-*.dist-info"
+          if ($metadata.Count -ne 1) { throw "Upgrade left $($metadata.Count) DBF dist-info folders" }
+          $app = Start-Process (Join-Path $installDir "DriftlessBundlePhotometry.exe") `
+            -ArgumentList "--desktop-smoke" -Wait -PassThru
+          if ($app.ExitCode -ne 0) { throw "Upgraded application exited with $($app.ExitCode)" }
+          $uninstall = Start-Process (Join-Path $installDir "unins000.exe") `
+            -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
