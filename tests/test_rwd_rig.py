@@ -248,6 +248,31 @@ def test_a_late_first_delivery_in_run_0_does_not_reject_every_later_restart(
     bench.assert_all_off()
 
 
+def test_a_late_first_frame_cannot_hide_the_other_cameras_missed_first_trigger(
+    tmp_path: Path,
+) -> None:
+    bench = Bench(_config(tmp_path, (W470, W560), requested_fps=80.0, exposure_us=5000))
+
+    def setup(cams):
+        cams.missed.add(("2", 0, 1))  # camera 2 misses its first trigger
+        cams.late[("1", 0, 0)] = 0.025  # while camera 1's first frame is delivered late
+
+    bench.pending_setup = setup
+
+    packets = bench.run(1.0)
+
+    delivered = {(item.camera, item.frame_id): item for item in bench.cameras.delivered_items}
+    offsets = []
+    for frame in frames_of(packets):
+        truth = delivered[(str(frame.exposure.camera_index), frame.frame_id)]
+        offsets.append(frame.exposure.timestamp_s - bench.session_s(truth.trigger_s))
+    # Both cameras on one grid. Before 0.4.26 every 560 nm frame was recorded 25 ms (two
+    # slots) early relative to the 470 nm frames.
+    assert max(offsets) - min(offsets) < 1e-3
+    assert any(e.event == "rwd_sequencer_restart" for e in events_of(packets))
+    bench.assert_all_off()
+
+
 def test_initial_frame_loss_is_restarted_before_any_false_identity(tmp_path: Path):
     bench = Bench(_config(tmp_path, (W410, W470)))
     bench.pending_setup = lambda cams: cams.lost.add(("1", 0, 0))

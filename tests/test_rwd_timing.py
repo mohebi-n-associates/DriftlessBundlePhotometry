@@ -177,15 +177,41 @@ def test_tracker_rejects_a_camera_that_no_enabled_led_triggers(tmp_path: Path) -
 def test_tracker_flags_cameras_whose_first_frames_do_not_line_up(tmp_path: Path) -> None:
     plan = RWDExcitationPlan.from_config(_config(tmp_path))
     tracker = RWDSegmentTracker(plan, enabled_host_s=0.0)
-    first, second, third, *_rest = _frames(plan, range(6))
-    late_camera2 = RWDCameraFrame(2, third.frame_id, third.camera_timestamp_ns, 0.31)
+    # Camera 2 missed its first trigger: every one of its frames is a cycle late.
+    frames = [
+        frame
+        if frame.camera_index == 1
+        else RWDCameraFrame(
+            2, frame.frame_id, frame.camera_timestamp_ns, frame.host_received_s + 3 * plan.period_s
+        )
+        for frame in _frames(plan, range(9))
+    ]
 
-    assert isinstance(tracker.observe(first), RWDSlotAssignment)
-    assert isinstance(tracker.observe(second), RWDSlotAssignment)
-    result = tracker.observe(late_camera2)
+    for frame in frames:
+        result = tracker.observe(frame)
+        if isinstance(result, RWDContinuityBreak):
+            break
+        assert tracker.phase_pending  # nothing of the run may be released before it
+    else:
+        pytest.fail("the misaligned camera was not flagged")
+    assert "do not line up" in result.reason
 
-    assert isinstance(result, RWDContinuityBreak)
-    assert "does not line up" in result.reason
+
+def test_tracker_ignores_one_late_first_delivery_when_aligning_cameras(tmp_path: Path) -> None:
+    plan = RWDExcitationPlan.from_config(_config(tmp_path))
+    tracker = RWDSegmentTracker(plan, enabled_host_s=0.0)
+    frames = _frames(plan, range(9))
+    # Camera 2's first frame reaches the host 0.7 periods late (USB scatter), the rest
+    # on time. Comparing single first arrivals restarted the run for nothing.
+    late = frames[2]
+    frames[2] = RWDCameraFrame(
+        2, late.frame_id, late.camera_timestamp_ns, late.host_received_s + 0.7 * plan.period_s
+    )
+
+    results = [tracker.observe(frame) for frame in frames]
+
+    assert all(isinstance(r, RWDSlotAssignment) for r in results)
+    assert not tracker.phase_pending
 
 
 @pytest.mark.parametrize("lost_slots", [1, 2, 3])

@@ -247,6 +247,15 @@ class RWDSegmentTracker:
     falls inside the limit, ``phase_pending`` is true and no frame of the run may be
     recorded; if none does, the run breaks as before.
 
+    With two cameras, each camera's first frames must line up on one trigger grid. Each
+    frame bounds when its camera's slot 0 was triggered (its arrival minus the exposure
+    and the slots since); host delivery only makes frames late, so the earliest bound
+    over a camera's first ``frames_for_alignment`` frames removes host jitter. The
+    cameras are compared once each has that many frames, and ``phase_pending`` holds
+    the run until then. Comparing single first arrivals both raised false alarms (host
+    scatter at 120 Hz) and missed a camera's skipped first trigger when the other
+    camera's first frame happened to arrive late.
+
     Elsewhere a missed first trigger shows only on the camera's second frame (camera 1
     with all three LEDs: its 1-2-1-2 slot spacing puts that frame off the predicted
     grid). So a camera whose next slot is another wavelength also keeps
@@ -265,6 +274,7 @@ class RWDSegmentTracker:
         frames_for_period_check: int = 20,
         frames_for_phase_proof: int = 8,
         phase_proof_guard_s: float = 1e-4,
+        frames_for_alignment: int = 2,
     ) -> None:
         if not 0 < tolerance_fraction < 0.5:
             raise ValueError("tolerance_fraction must be between 0 and 0.5")
@@ -277,6 +287,10 @@ class RWDSegmentTracker:
         # Covers camera/host clock-rate difference over the proof frames (under 100 ppm).
         self._phase_proof_guard_s = phase_proof_guard_s
         self._pending_phase: dict[int, _PendingPhase] = {}
+        self._frames_for_alignment = max(1, frames_for_alignment)
+        # Earliest host-time bound on each camera's slot-0 trigger, from its frames.
+        self._slot0_bounds: dict[int, float] = {}
+        self._aligned = len(plan.cameras) < 2
         self._tracks: dict[int, _CameraTrack] = {}
         self._slot0_host_s: float | None = None
         self._slot0_camera: int | None = None
@@ -293,7 +307,7 @@ class RWDSegmentTracker:
     def phase_pending(self) -> bool:
         """Whether a camera's first slot is still unproven; nothing may be recorded yet."""
 
-        if self._pending_phase:
+        if self._pending_phase or not self._aligned:
             return True
         return any(
             track.count < 2 and self._next_slot_changes_wavelength(camera, track.first_slot)
@@ -373,6 +387,9 @@ class RWDSegmentTracker:
                     "this frame rate is not supported by the board as commanded",
                     fatal=True,
                 )
+        alignment = self._observe_alignment(camera, expected, frame.host_received_s)
+        if alignment is not None:
+            return alignment
         pending = self._pending_phase.get(camera)
         if pending is not None:
             since_first_s = (frame.camera_timestamp_ns - track.first_timestamp_ns) * 1e-9
@@ -414,14 +431,6 @@ class RWDSegmentTracker:
         if self._slot0_host_s is None:
             self._slot0_host_s = slot0_host_s
             self._slot0_camera = camera
-        elif abs(slot0_host_s - self._slot0_host_s) > plan.period_s / 2:
-            offset_ms = (slot0_host_s - self._slot0_host_s) * 1e3
-            return RWDContinuityBreak(
-                camera,
-                f"camera {camera}'s first frame does not line up with camera "
-                f"{self._slot0_camera}'s ({offset_ms:+.1f} ms); a first trigger may have "
-                "been missed",
-            )
         self._tracks[camera] = _CameraTrack(
             first_slot=slot,
             first_timestamp_ns=frame.camera_timestamp_ns,
@@ -429,7 +438,37 @@ class RWDSegmentTracker:
             last_frame_id=frame.frame_id,
             last_timestamp_ns=frame.camera_timestamp_ns,
         )
+        alignment = self._observe_alignment(camera, slot, frame.host_received_s)
+        if alignment is not None:
+            return alignment
         return RWDSlotAssignment(slot, plan.wavelength_for_slot(slot))
+
+    def _observe_alignment(
+        self, camera: int, slot: int, host_received_s: float
+    ) -> RWDContinuityBreak | None:
+        """Tighten ``camera``'s slot-0 bound; compare cameras once each has enough frames."""
+
+        if self._aligned:
+            return None
+        plan = self._plan
+        bound = host_received_s - plan.exposure_s - slot * plan.period_s
+        self._slot0_bounds[camera] = min(self._slot0_bounds.get(camera, bound), bound)
+        counts = [self._tracks[c].count if c in self._tracks else 0 for c in plan.cameras]
+        if min(counts) < self._frames_for_alignment:
+            return None
+        self._aligned = True
+        bounds = {c: self._slot0_bounds[c] for c in plan.cameras}
+        earliest = min(bounds, key=bounds.__getitem__)
+        latest = max(bounds, key=bounds.__getitem__)
+        offset_s = bounds[latest] - bounds[earliest]
+        if offset_s > plan.period_s / 2:
+            return RWDContinuityBreak(
+                latest,
+                f"camera {latest}'s first frames do not line up with camera {earliest}'s "
+                f"({offset_s * 1e3:+.1f} ms at best over {self._frames_for_alignment} frames "
+                "each); a first trigger may have been missed",
+            )
+        return None
 
 
 @dataclass(frozen=True, slots=True)
