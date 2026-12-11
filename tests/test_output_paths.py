@@ -112,3 +112,27 @@ def test_an_existing_output_file_is_refused_before_recording(tmp_path: Path) -> 
 
     with pytest.raises(FileExistsError, match="already exists"):
         check_output_paths(config, windows=False)
+
+
+def test_session_artifacts_are_replaced_whole_or_not_at_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from driftless_photometry.domain import AcquisitionData
+    from driftless_photometry.storage import session_folder
+
+    config = demo_config(tmp_path, fiber_count=1)
+    folder = session_folder.write_session_artifacts(config, AcquisitionData())[0]
+    log = next(folder.glob("*_session_log.txt"))
+    before = log.read_bytes()
+
+    def full_disk(_source, _target) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(session_folder.os, "replace", full_disk)
+    data = AcquisitionData()
+    data.session_log = "a longer log that never reaches the disk\n" * 100
+    with pytest.raises(OSError, match="No space"):
+        session_folder.write_session_artifacts(config, data)
+
+    assert log.read_bytes() == before
+    assert not list(folder.glob("*.partial"))

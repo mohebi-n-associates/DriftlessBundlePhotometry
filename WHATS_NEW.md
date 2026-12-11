@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.65 - 2026-12-11
+
+### Fixed
+
+- The session log, settings, and ROI-map files beside each animal's NWB files are now
+  written to a temporary file and renamed into place. A crash or full disk can no longer
+  leave a torn copy.
+
 ## 0.4.64 - 2026-12-11
 
 ### Fixed
