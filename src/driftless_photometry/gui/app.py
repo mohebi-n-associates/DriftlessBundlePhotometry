@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import sys
+import traceback
+import weakref
 from pathlib import Path
 
 from PySide6.QtGui import QIcon, QPixmap
@@ -40,7 +42,32 @@ def run_gui(
         confirm_close_while_recording=True,
     )
     window.show()
+    install_error_hook(window)
     return app.exec()
+
+
+def install_error_hook(window: MainWindow) -> None:
+    """Log uncaught exceptions to ``logs/dbf-errors.log`` and say so in the window.
+
+    The packaged app has no console, so an exception raised inside a Qt slot was
+    printed to nowhere and the operator saw only a display that stopped updating.
+    The window is held weakly so the hook never keeps it alive.
+    """
+
+    window_ref = weakref.ref(window)
+    previous = sys.excepthook
+
+    def hook(exc_type, exc_value, exc_traceback) -> None:
+        text = "".join(traceback.format_exception(exc_type, exc_value, exc_traceback))
+        target = window_ref()
+        if target is not None:
+            target._log_failure("Unexpected error", text)
+            target.statusBar().showMessage(
+                f"Unexpected error: {exc_value!s:.120} (details in logs/dbf-errors.log)"
+            )
+        previous(exc_type, exc_value, exc_traceback)
+
+    sys.excepthook = hook
 
 
 WINDOWS_APP_ID = "DriftlessBundlePhotometry.DBF"
