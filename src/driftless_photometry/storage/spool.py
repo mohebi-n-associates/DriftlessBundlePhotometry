@@ -9,6 +9,7 @@ import queue
 import shutil
 import threading
 import time
+import zipfile
 from collections import deque
 from collections.abc import Iterator
 from contextlib import suppress
@@ -140,6 +141,8 @@ class LoadedSpool:
     wavelength_images: dict[Wavelength, np.ndarray]
     complete: bool
     schema_version: int
+    skipped_chunks: tuple[str, ...] = ()
+    """Damaged chunks left out by a salvage load; each has an invalid-time span."""
 
 
 class SessionSpool:
@@ -722,8 +725,15 @@ def _fill_frame_columns(
         )
 
 
-def load_session_spool(path: Path) -> LoadedSpool:
-    """Load and checksum all committed chunks, including an incomplete spool."""
+def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:
+    """Load and checksum all committed chunks, including an incomplete spool.
+
+    Normally any damaged chunk refuses the whole spool. With ``salvage`` a chunk that
+    fails its checksum or cannot be read is left out instead: the time it covered is
+    marked invalid (by the sequence gap it leaves, or a ``spool_chunk_skipped`` interval
+    for a final chunk), a ``spool_chunk_skipped`` system event names it, and
+    ``skipped_chunks`` lists it, so the loss is recorded rather than hidden.
+    """
 
     path = path.expanduser().resolve()
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
@@ -740,23 +750,24 @@ def load_session_spool(path: Path) -> LoadedSpool:
         for channel in config.enabled_channels
     }
     parts: dict[str, list[np.ndarray]] = {}
+    loaded_frames = 0
+    skipped: list[tuple[int, str, int, str]] = []  # (frames before, file, count, reason)
     for entry in _chunk_entries(path, manifest, schema_version):
         chunk_path = path / entry["file"]
-        if _sha256(chunk_path) != entry["sha256"]:
-            raise SpoolError(f"spool chunk checksum mismatch: {chunk_path.name}")
-        with np.load(chunk_path, allow_pickle=False) as npz:
-            # Read each array once: an NpzFile lookup unpacks its array again every time,
-            # and looking fields up per frame took minutes for an hour-long recording.
-            chunk = {name: npz[name] for name in npz.files if name != "frames"}
-            count = len(chunk["frame_ids"])
-            if count != entry["count"]:
-                raise SpoolError(f"spool chunk count mismatch: {chunk_path.name}")
-            if config.camera.raw_capture:
-                raw_chunk_paths.append(chunk_path)
-                frames = npz["frames"]
-                if first_frame is None:
-                    first_frame = frames[0].astype(np.uint16, copy=True)
-                last_frame = frames[-1].astype(np.uint16, copy=True)
+        try:
+            chunk, chunk_frames = _read_chunk(chunk_path, entry, config.camera.raw_capture)
+        except (SpoolError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            if not salvage:
+                raise
+            skipped.append((loaded_frames, chunk_path.name, int(entry["count"]), str(error)))
+            continue
+        count = len(chunk["frame_ids"])
+        loaded_frames += count
+        if chunk_frames is not None:
+            raw_chunk_paths.append(chunk_path)
+            if first_frame is None:
+                first_frame = chunk_frames[0]
+            last_frame = chunk_frames[1]
         if schema_version < 2:
             chunk["commanded_voltages_v"] = np.asarray(
                 [channel_voltages[int(w)] for w in chunk["wavelengths_nm"]], dtype=np.float64
@@ -856,12 +867,13 @@ def load_session_spool(path: Path) -> LoadedSpool:
             first_frame=first_frame,
             last_frame=last_frame,
         )
+    indexed_frames = len(data.frame_ids) + sum(count for _at, _name, count, _why in skipped)
     if schema_version >= 4:
         # A crash between the index append and the manifest rewrite leaves the index one
         # chunk ahead; the checksummed index is authoritative.
-        if len(data.frame_ids) < manifest["frame_count"]:
+        if indexed_frames < manifest["frame_count"]:
             raise SpoolError("chunk index is missing frames the manifest recorded")
-    elif len(data.frame_ids) != manifest["frame_count"]:
+    elif indexed_frames != manifest["frame_count"]:
         raise SpoolError("manifest frame count does not match committed chunks")
     # A complete spool must match its manifest exactly. An interrupted one may hold
     # log lines written after the last manifest update; fewer means lines were lost.
@@ -899,6 +911,7 @@ def load_session_spool(path: Path) -> LoadedSpool:
             # with the crash (spools before 0.4.12 synced their logs only at stop). Keep
             # every frame recoverable and say what is missing rather than refuse it.
             shortfalls.append(f"{expected - observed} of {expected} {name}")
+    _mark_skipped_chunks(data, skipped)  # after the counts, which cover the logs only
     if shortfalls:
         data.system_events.append(
             SystemEvent(
@@ -917,7 +930,50 @@ def load_session_spool(path: Path) -> LoadedSpool:
         wavelength_images=wavelength_images,
         complete=bool(manifest["complete"]),
         schema_version=schema_version,
+        skipped_chunks=tuple(name for _at, name, _count, _why in skipped),
     )
+
+
+def _read_chunk(
+    chunk_path: Path, entry: dict, raw_capture: bool
+) -> tuple[dict[str, np.ndarray], tuple[np.ndarray, np.ndarray] | None]:
+    """One checksummed chunk's columns and, with raw capture, its first and last frames."""
+
+    if _sha256(chunk_path) != entry["sha256"]:
+        raise SpoolError(f"spool chunk checksum mismatch: {chunk_path.name}")
+    endpoints = None
+    with np.load(chunk_path, allow_pickle=False) as npz:
+        # Read each array once: an NpzFile lookup unpacks its array again every time,
+        # and looking fields up per frame took minutes for an hour-long recording.
+        chunk = {name: npz[name] for name in npz.files if name != "frames"}
+        if len(chunk["frame_ids"]) != entry["count"]:
+            raise SpoolError(f"spool chunk count mismatch: {chunk_path.name}")
+        if raw_capture:
+            frames = npz["frames"]
+            endpoints = (
+                frames[0].astype(np.uint16, copy=True),
+                frames[-1].astype(np.uint16, copy=True),
+            )
+    return chunk, endpoints
+
+
+def _mark_skipped_chunks(data: AcquisitionData, skipped: list[tuple[int, str, int, str]]) -> None:
+    times = data.frame_timestamps_s
+    for frames_before, name, count, reason in skipped:
+        start_s = times[frames_before - 1] if frames_before > 0 and times else 0.0
+        detail = f"damaged spool chunk {name} ({count} frame(s)) was skipped: {reason}"
+        data.system_events.append(SystemEvent(start_s, "spool_chunk_skipped", detail))
+        if frames_before < len(times):
+            # Frames follow, so the sequence gap already has its invalid interval.
+            continue
+        data.invalid_times.append(
+            InvalidTimeInterval(
+                start_time_s=start_s,
+                stop_time_s=start_s,
+                reason=detail,
+                source_event="spool_chunk_skipped",
+            )
+        )
 
 
 def _log_records(path: Path, complete: bool) -> list[dict]:

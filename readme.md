@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.28** · [What's new](WHATS_NEW.md)
+**Version 0.4.29** · [What's new](WHATS_NEW.md)
 
 ## Before long recordings: prepare the acquisition PC
 
@@ -321,6 +321,14 @@ Recover all committed data from a complete or interrupted spool:
 
 ```bash
 dbf --recover-spool path/to/session.photometry-spool
+```
+
+If recovery refuses a spool because a chunk is damaged ("checksum mismatch"), salvage
+the rest. Damaged chunks are skipped, their time is marked invalid in every NWB file,
+and the spool is kept:
+
+```bash
+dbf --recover-spool path/to/session.photometry-spool --salvage
 ```
 
 Inspect direct child spools without creating or removing files:

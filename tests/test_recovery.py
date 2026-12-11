@@ -287,3 +287,25 @@ def test_a_spool_still_being_recorded_is_neither_listed_nor_recovered(tmp_path: 
 
     assert not spool_in_use(spool.path)
     assert [inspection.path for inspection in discover_session_spools(tmp_path)] == [spool.path]
+
+
+def test_salvage_recovery_writes_the_readable_chunks_and_keeps_the_spool(tmp_path: Path) -> None:
+    from driftless_photometry.storage import SessionSpool, recover_session_spool
+
+    config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=2)
+    _submit_frames(spool, 6)
+    spool.close(complete=False)
+    damaged = sorted((spool.path / "chunks").glob("*.npz"))[1]
+    damaged.write_bytes(b"not a chunk")
+
+    report = recover_session_spool(spool.path, salvage=True)
+
+    assert report.skipped_chunks == (damaged.name,)
+    assert not report.spool_removed and spool.path.is_dir()  # it still holds the damage
+    with NWBHDF5IO(report.nwbs[0].path, mode="r", load_namespaces=True) as io:
+        nwb = io.read()
+        assert len(nwb.events["camera_frames"]) == 4
+        assert len(nwb.intervals["invalid_times"]) == 1  # the gap the chunk leaves
+        events = nwb.events["system_events"].to_dataframe()
+        assert "spool_chunk_skipped" in set(events["event"])

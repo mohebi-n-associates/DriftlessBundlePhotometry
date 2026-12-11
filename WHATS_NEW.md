@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.29 - 2026-12-11
+
+### Added
+
+- **Salvage a recording whose recovery copy is damaged.** One damaged block in a
+  recovery copy (a disk error, for example) made recovery refuse the whole recording,
+  however long. `dbf --recover-spool PATH --salvage` now recovers everything that can
+  be read. Each damaged chunk is skipped and its time marked invalid in every NWB file,
+  with a `spool_chunk_skipped` event naming it. The recovery copy is kept, and the
+  result lists the skipped chunks. Recovery without `--salvage` still refuses damaged
+  copies.
+
 ## 0.4.28 - 2026-12-11
 
 ### Fixed
