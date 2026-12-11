@@ -18,7 +18,7 @@ from driftless_photometry.acquisition import (
     spool_chunk_size_for,
     spool_queue_size_for,
 )
-from driftless_photometry.config import SessionConfig, demo_config
+from driftless_photometry.config import SessionConfig, Wavelength, demo_config
 from driftless_photometry.diagnostics import FinalizationStage
 from driftless_photometry.domain import InvalidTimeInterval, SystemEvent, TTLEdge
 from driftless_photometry.faults import AcquisitionFault, AcquisitionFaultCode
@@ -172,6 +172,69 @@ class _GapRig:
 
     def stop(self) -> None:
         pass
+
+
+class _RelabelRig:
+    """Simulator whose fifth exposure is changed by ``relabel`` (a faulty source)."""
+
+    def __init__(self, config: SessionConfig, relabel) -> None:
+        self._rig = SimulatedRig(config, seed=3)
+        self._relabel = relabel
+
+    def stop(self) -> None:
+        self._rig.stop()
+
+    def packets(self, duration_s: float, **kwargs):
+        import dataclasses
+
+        count = 0
+        for packet in self._rig.packets(duration_s, **kwargs):
+            if packet.frame is not None:
+                count += 1
+                if count == 5:
+                    exposure = self._relabel(packet.frame.exposure)
+                    frame = dataclasses.replace(packet.frame, exposure=exposure)
+                    packet = dataclasses.replace(packet, frame=frame)
+            yield packet
+
+
+@pytest.mark.parametrize(
+    "relabel, message",
+    [
+        (lambda e: _replace(e, wavelength_nm=Wavelength.RED_565), "not an enabled channel"),
+        (lambda e: _replace(e, timestamp_s=float("nan")), "non-finite timestamp"),
+        (lambda e: _replace(e, camera_index=2), "came from camera 2"),
+        (lambda e: _replace(e, wavelength_source="phase_derived"), "phase-derived"),
+    ],
+)
+def test_a_bad_exposure_record_faults_live_and_leaves_the_spool_recoverable(
+    tmp_path: Path, relabel, message: str
+) -> None:
+    from driftless_photometry.storage import recover_session_spool
+
+    base = demo_config(tmp_path, fiber_count=1)
+    channels = tuple(
+        channel.model_copy(update={"enabled": channel.wavelength_nm != Wavelength.RED_565})
+        for channel in base.channels
+    )
+    config = SessionConfig.model_validate(
+        {**base.model_dump(), "channels": [c.model_dump() for c in channels]}
+    )
+    engine = AcquisitionEngine()
+
+    with pytest.raises(AcquisitionFault, match=message):
+        engine.run(config, _RelabelRig(config, relabel), duration_s=0.5)
+
+    # Before 0.4.20 the record was spooled, and finalizing or recovering then failed.
+    assert engine.recovery_path is not None
+    reports = recover_session_spool(engine.recovery_path)
+    assert reports
+
+
+def _replace(exposure, **changes):
+    import dataclasses
+
+    return dataclasses.replace(exposure, **changes)
 
 
 def test_sequence_gap_is_preserved_as_drop_event(tmp_path: Path) -> None:

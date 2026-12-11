@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.20 - 2026-12-11
+
+### Fixed
+
+- **One bad exposure record can no longer make a whole recording unrecoverable.**
+  Recordings now check every exposure the way preview already did: its wavelength must
+  be enabled and come from the camera that images it, and its time must be a real
+  number. Frame numbers must increase on each camera, and only the RWD system may
+  derive a wavelength from the LED cycle. Before, a record that failed these checks
+  (for example a disabled wavelength) was saved, and saving the NWB files then failed,
+  as did every attempt to recover the recording. Now the recording stops at once with
+  a clear fault, and everything recorded up to that frame can be recovered.
+
 ## 0.4.19 - 2026-12-11
 
 ### Fixed
