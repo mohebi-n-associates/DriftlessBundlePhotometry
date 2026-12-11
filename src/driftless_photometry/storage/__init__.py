@@ -22,6 +22,7 @@ from .spool import (
     SpoolError,
     load_session_spool,
     remove_session_spool,
+    spool_in_use,
 )
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "load_session_spool",
     "recover_session_spool",
     "remove_session_spool",
+    "spool_in_use",
     "write_session_nwb",
     "write_session_nwbs",
 ]

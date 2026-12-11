@@ -11,6 +11,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterator
+from contextlib import suppress
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -163,6 +164,11 @@ class SessionSpool:
             raise FileExistsError(f"session spool already exists: {self.path}")
         self.path.mkdir(parents=True)
         (self.path / "chunks").mkdir()
+        # Held until the writer has finished, so recovery or a second DBF cannot
+        # finalize and delete this spool while it is still being recorded.
+        self._lock = _lock_spool(self.path, create=True)
+        if self._lock is None:
+            raise SpoolError(f"could not lock the new session spool: {self.path}")
         self._chunk_size = chunk_size
         self._submit_timeout_s = submit_timeout_s
         self._queue: queue.Queue[_Work] = queue.Queue(maxsize=queue_size)
@@ -322,6 +328,8 @@ class SessionSpool:
         self._enqueue_stop(_StopWork(complete=complete))
         self._thread.join()
         self._closed = True
+        _unlock_spool(self._lock)
+        self._lock = None
         self._raise_if_error()
 
     def abort(
@@ -947,10 +955,67 @@ def _chunk_entries(path: Path, manifest: dict, schema_version: int) -> list[dict
     return entries
 
 
+_LOCK_NAME = "writer.lock"
+
+
+def _lock_spool(path: Path, *, create: bool) -> IO[bytes] | None:
+    """Take the spool's exclusive OS lock; None if another writer holds it.
+
+    The operating system releases the lock if the process dies, so a crashed recording
+    never leaves its spool looking busy.
+    """
+
+    handle = (path / _LOCK_NAME).open("a+b" if create else "r+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def _unlock_spool(handle: IO[bytes] | None) -> None:
+    if handle is None:
+        return
+    with suppress(OSError):
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+    handle.close()
+
+
+def spool_in_use(path: Path) -> bool:
+    """Whether a DBF writer is still recording into this spool (it holds the lock)."""
+
+    resolved = path.expanduser().resolve()
+    if not (resolved / _LOCK_NAME).is_file():
+        return False  # written before 0.4.28, or not a spool
+    try:
+        handle = _lock_spool(resolved, create=False)
+    except OSError:
+        return False
+    if handle is None:
+        return True
+    _unlock_spool(handle)
+    return False
+
+
 def remove_session_spool(path: Path) -> None:
     """Remove only a recognizable session spool after successful recovery/finalization."""
 
     resolved = path.expanduser().resolve()
+    if spool_in_use(resolved):
+        raise SpoolError(f"refusing to remove a spool that is still being recorded: {resolved}")
     manifest_path = resolved / "manifest.json"
     config_path = resolved / "config.json"
     if (

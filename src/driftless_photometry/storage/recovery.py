@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .nwb import NWBWriteReport, recover_or_resume_session_nwbs
 from .session_folder import session_log_text, without_session_folder, write_session_artifacts
-from .spool import load_session_spool, remove_session_spool
+from .spool import SpoolError, load_session_spool, remove_session_spool, spool_in_use
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,8 +74,8 @@ def discover_session_spools(
         raise NotADirectoryError(f"spool discovery root is not a directory: {resolved}")
     inspections = []
     for candidate in session_spool_candidates(resolved):
-        if not candidate.is_dir():
-            continue
+        if not candidate.is_dir() or spool_in_use(candidate):
+            continue  # a spool still being recorded is not interrupted
         inspection = inspect_session_spool(candidate)
         if not incomplete_only or not inspection.acquisition_complete:
             inspections.append(inspection)
@@ -90,6 +90,10 @@ def recover_session_spool(path: Path, *, keep_spool: bool = False) -> RecoveryRe
     event table.
     """
 
+    if spool_in_use(path):
+        raise SpoolError(
+            f"this recording is still being written by DBF and cannot be recovered: {path}"
+        )
     loaded = load_session_spool(path)
     # A spool from before 0.4.4 sits in <root>/<session ID>/; recover it under the root.
     loaded = replace(loaded, config=without_session_folder(loaded.config))

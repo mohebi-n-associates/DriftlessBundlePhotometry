@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.27** · [What's new](WHATS_NEW.md)
+**Version 0.4.28** · [What's new](WHATS_NEW.md)
 
 ## Before long recordings: prepare the acquisition PC
 
