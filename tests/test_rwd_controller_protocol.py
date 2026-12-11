@@ -1,3 +1,5 @@
+import dataclasses
+
 import pytest
 
 from driftless_photometry.hardware import (
@@ -164,6 +166,11 @@ def test_unsafe_commands_are_refused_unless_explicitly_allowed(function: RWDFunc
     with pytest.raises(ValueError, match="unsafe"):
         encode_rwd_message(message)
     assert decode_rwd_frame(encode_rwd_message(message, allow_unsafe=True)[1:-1]) == message
+    # Every message type, not only COMMAND (before 0.4.24 INFO, ACK, ... encoded).
+    for message_type in RWDMessageType:
+        other = dataclasses.replace(message, message_type=message_type)
+        with pytest.raises(ValueError, match="unsafe"):
+            encode_rwd_message(other)
 
 
 def test_command_builders_encode_ofrs_units_and_validate_ranges() -> None:

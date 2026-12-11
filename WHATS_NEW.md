@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.24 - 2026-12-11
+
+### Fixed
+
+- **RWD: the forbidden commands are refused in every form.** DBF never sends the RWD
+  unit's LED calibration, model, restore-defaults, or firmware commands. The check
+  covered only messages sent as commands; the same functions in other message types
+  would have been sent. Every message type is now refused, the controller link checks
+  again before writing, and a message from the unit naming one of those functions is
+  recorded as malformed and not acknowledged.
+
 ## 0.4.23 - 2026-12-11
 
 ### Fixed
