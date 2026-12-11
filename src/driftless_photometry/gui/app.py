@@ -36,6 +36,7 @@ def run_gui(
         default_system="rwd",
         auto_check_devices=True,
         demo_only=demo,
+        check_updates_at_startup=True,
     )
     window.show()
     return app.exec()

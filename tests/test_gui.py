@@ -200,7 +200,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.31"
+    assert __version__ == "0.4.32"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2482,3 +2482,82 @@ def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
     window._thread = None
     window._on_thread_finished()  # a late finish keeps the evidence
     assert dump.exists() and not window._stop_pending
+
+
+def _patched_update_check(monkeypatch, result):
+    from driftless_photometry.gui import main_window as main_window_module
+
+    calls: list[int] = []
+
+    def fake_check():
+        calls.append(1)
+        return result
+
+    monkeypatch.setattr(main_window_module, "check_for_update", fake_check)
+    monkeypatch.setattr(main_window_module, "UPDATE_CHECK_DELAY_MS", 0)
+    return calls
+
+
+def test_gui_startup_notice_offers_an_update_and_can_be_switched_off(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    from driftless_photometry.gui.preferences import CHECK_UPDATES_AT_STARTUP, load_preference
+    from driftless_photometry.updates import UpdateCheck
+
+    calls = _patched_update_check(monkeypatch, UpdateCheck("0.4.32", "0.4.40"))
+    window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
+    qtbot.addWidget(window)
+
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    box = window._update_box
+    assert "DBF 0.4.40 is available" in box.text()
+    assert "update 0.4.40" in window.version_badge.text()
+    assert not window.update_startup_checkbox.isChecked()
+    window.update_startup_checkbox.setChecked(True)  # "Don't check ... when DBF starts"
+    box.done(0)
+    assert load_preference(CHECK_UPDATES_AT_STARTUP, True) is False
+
+    again = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
+    qtbot.addWidget(again)
+    qtbot.wait(100)
+    assert calls == [1]  # the second start did not look online
+    assert again._update_box is None
+
+
+def test_gui_check_for_updates_button_always_answers(qtbot, tmp_path: Path, monkeypatch) -> None:
+    from driftless_photometry.updates import UpdateCheck
+
+    _patched_update_check(monkeypatch, UpdateCheck("0.4.40", "0.4.40"))
+    window = MainWindow(output_directory=tmp_path)  # tests never check at startup
+    qtbot.addWidget(window)
+    assert window._update_box is None
+
+    window.update_button.click()
+
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    assert "is up to date" in window._update_box.text()
+    assert window.update_button.isEnabled()
+    window._update_box.done(0)
+
+    _patched_update_check(monkeypatch, UpdateCheck("0.4.40", None, "OSError: offline"))
+    window.update_button.click()
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    assert "could not check" in window._update_box.text()
+    window._update_box.done(0)
+
+
+def test_gui_startup_check_stays_quiet_when_up_to_date_or_offline(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    from driftless_photometry.updates import UpdateCheck
+
+    calls = _patched_update_check(monkeypatch, UpdateCheck("0.4.40", None, "offline"))
+    window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
+    qtbot.addWidget(window)
+
+    qtbot.waitUntil(lambda: window.last_update_check is not None, timeout=5000)
+    assert calls == [1] and window._update_box is None
+    demo = MainWindow(output_directory=tmp_path, check_updates_at_startup=True, demo_only=True)
+    qtbot.addWidget(demo)
+    qtbot.wait(100)
+    assert calls == [1]  # demo mode never looks online
