@@ -1116,6 +1116,14 @@ class MainWindow(QMainWindow):
         port_layout.addWidget(self.rwd_port_combo, stretch=1)
         port_layout.addWidget(self.rwd_port_refresh)
         form.addRow("Controller port", port_row)
+        self.rwd_allow_firmware_check = QCheckBox("Allow unvalidated controller firmware")
+        self.rwd_allow_firmware_check.setToolTip(
+            "DBF derives each frame's wavelength from rules measured on controller "
+            "firmware 2.0.0. Tick this only to drive other firmware, and validate the rig "
+            "with it before recording animals."
+        )
+        self.rwd_allow_firmware_check.toggled.connect(self._invalidate_preview)
+        form.addRow("", self.rwd_allow_firmware_check)
         layout.addLayout(form)
         outputs_title = QLabel("TTL OUTPUT PULSE TRAINS")
         outputs_title.setObjectName("eyebrow")
@@ -1263,10 +1271,15 @@ class MainWindow(QMainWindow):
             for port, check in self.rwd_output_checks.items()
             if check.isChecked()
         )
-        return RWDSourceConfig(controller_port=self._rwd_port(), ttl_outputs=outputs)
+        return RWDSourceConfig(
+            controller_port=self._rwd_port(),
+            ttl_outputs=outputs,
+            allow_unvalidated_firmware=self.rwd_allow_firmware_check.isChecked(),
+        )
 
     def _apply_rwd_source(self, source: RWDSourceConfig) -> None:
         self._set_rwd_port(source.controller_port)
+        self.rwd_allow_firmware_check.setChecked(source.allow_unvalidated_firmware)
         configured = {output.port: output for output in source.ttl_outputs}
         for port, check in self.rwd_output_checks.items():
             output = configured.get(port)

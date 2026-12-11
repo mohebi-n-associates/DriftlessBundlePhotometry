@@ -13,7 +13,7 @@ from driftless_photometry.config import SessionConfig
 from .alvium import AlviumCameraInfo, list_alvium_cameras
 from .power_meter import PowerMeter
 from .rwd_controller_protocol import device_enable, output_config, output_enable
-from .rwd_rig import RWDTransportFactory, connect_rwd_controller
+from .rwd_rig import RWD_VALIDATED_FIRMWARE, RWDTransportFactory, connect_rwd_controller
 from .rwd_timing import RWDExcitationPlan
 from .rwd_transport import RWDControllerTransport, candidate_rwd_ports, poll_until
 
@@ -96,10 +96,12 @@ def _check_controller(
     if config.source.kind != "rwd":
         raise ValueError("the device check needs RWD settings")
     try:
+        # Connect whatever the firmware, so the check can name it.
         transport, port, identity = connect_rwd_controller(
             config.source.controller_port,  # type: ignore[union-attr]
             transport_factory=transport_factory,
             port_finder=port_finder,
+            allow_unvalidated_firmware=True,
         )
     except Exception as error:
         return DeviceStatus("Controller", False, str(error))
@@ -108,11 +110,17 @@ def _check_controller(
     except Exception as error:
         return DeviceStatus("Controller", False, str(error))
     firmware = ".".join(str(part) for part in identity.firmware)
-    return DeviceStatus(
-        "Controller",
-        True,
-        f"{identity.model_name} on {port}, firmware {firmware}, build {identity.build}",
-    )
+    detail = f"{identity.model_name} on {port}, firmware {firmware}, build {identity.build}"
+    if identity.firmware not in RWD_VALIDATED_FIRMWARE:
+        if not config.source.allow_unvalidated_firmware:  # type: ignore[union-attr]
+            return DeviceStatus(
+                "Controller",
+                False,
+                detail + "; this firmware is not bench-validated, so recording is refused "
+                "unless 'Allow unvalidated controller firmware' is ticked",
+            )
+        detail += "; firmware not bench-validated (allowed in the settings)"
+    return DeviceStatus("Controller", True, detail)
 
 
 def drive_rwd_output_test(
@@ -153,6 +161,7 @@ def drive_rwd_output_test(
         config.source.controller_port,  # type: ignore[union-attr]
         transport_factory=transport_factory,
         port_finder=port_finder,
+        allow_unvalidated_firmware=config.source.allow_unvalidated_firmware,  # type: ignore[union-attr]
     )
     try:
         for command in RWDExcitationPlan.from_config(config).dark_commands():
@@ -213,6 +222,7 @@ def measure_rwd_led_power(
         config.source.controller_port,  # type: ignore[union-attr]
         transport_factory=transport_factory,
         port_finder=port_finder,
+        allow_unvalidated_firmware=config.source.allow_unvalidated_firmware,  # type: ignore[union-attr]
     )
 
     def wait(seconds: float) -> None:

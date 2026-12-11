@@ -68,6 +68,14 @@ from .rwd_transport import (
 RWD_SUPPORTED_MODEL_CODES = frozenset({0})
 """MODEL_REPLY codes DBF drives; 0 = R821 is the only bench-validated model."""
 
+RWD_VALIDATED_FIRMWARE = frozenset({(2, 0, 0)})
+"""Firmware versions whose sequencer behavior was bench-measured (2.0.0, build 37619).
+
+The phase-derived wavelength identity rests on that behavior (each restart begins on
+the cycle's first LED, the trigger-period rule, the confirmation layouts), so other
+firmware is driven only when the settings explicitly allow it.
+"""
+
 
 class RWDCameraSource(Protocol):
     def __enter__(self) -> RWDCameraSource: ...
@@ -314,6 +322,7 @@ class RWDRig:
             self._config.source.controller_port,  # type: ignore[union-attr]
             transport_factory=self._transport_factory,
             port_finder=self._port_finder,
+            allow_unvalidated_firmware=self._config.source.allow_unvalidated_firmware,  # type: ignore[union-attr]
         )
         self.identity = identity
         self.port = port
@@ -325,8 +334,10 @@ def connect_rwd_controller(
     *,
     transport_factory: RWDTransportFactory = RWDControllerTransport,
     port_finder: Callable[[], tuple[str, ...]] = candidate_rwd_ports,
+    allow_unvalidated_firmware: bool = False,
 ) -> tuple[RWDControllerTransport, str, RWDControllerIdentity]:
-    """Open the controller (forcing it all-off) and refuse models other than the R821."""
+    """Open the controller (forcing it all-off); refuse other models and, unless
+    allowed, firmware other than the bench-validated version."""
 
     if configured_port:
         ports: tuple[str, ...] = (configured_port,)
@@ -353,6 +364,19 @@ def connect_rwd_controller(
             AcquisitionFaultCode.CONTROLLER_DISCONNECT,
             f"the RWD controller on {port} reports model {identity.model_name}; DBF "
             "drives only the bench-validated R821",
+        )
+    if identity.firmware not in RWD_VALIDATED_FIRMWARE and not allow_unvalidated_firmware:
+        transport.close()
+        firmware = ".".join(str(part) for part in identity.firmware)
+        validated = ", ".join(
+            ".".join(str(part) for part in version) for version in sorted(RWD_VALIDATED_FIRMWARE)
+        )
+        raise AcquisitionFault(
+            AcquisitionFaultCode.CONTROLLER_DISCONNECT,
+            f"the RWD controller on {port} runs firmware {firmware} (build {identity.build}); "
+            f"DBF's wavelength phase rules were bench-validated on firmware {validated} only. "
+            "To drive it anyway, tick 'Allow unvalidated controller firmware' in the RWD "
+            "settings, and validate the rig before recording animals",
         )
     return transport, port, identity
 
@@ -460,6 +484,11 @@ class _RWDSession:
                 f"{identity.model_name} on {self._port}, firmware {firmware}, "
                 f"build {identity.build}; wavelengths are phase-derived"
             )
+            if identity.firmware not in RWD_VALIDATED_FIRMWARE:
+                detail += (
+                    "; this firmware is NOT bench-validated (driven because the settings "
+                    "allow unvalidated firmware)"
+                )
         self._event("rwd_controller_connected", detail)
         try:
             if start is not None and not self._wait_for_start(start):
