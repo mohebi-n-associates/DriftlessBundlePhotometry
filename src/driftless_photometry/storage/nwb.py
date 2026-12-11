@@ -1607,6 +1607,27 @@ def _validate_roi_nwb(
     )
 
 
+def _durable_replace(partial_path: Path, final_path: Path) -> None:
+    """Promote a validated partial file so that it survives a power loss.
+
+    Callers delete the recovery spool right after promotion, so the file's data must
+    be on disk first: closing an HDF5 file does not flush the OS cache, and a journaled
+    rename can outlive file data that was still cached. Sync the file, rename it, then
+    sync its folder (POSIX; Windows cannot open a folder for syncing, and NTFS journals
+    the rename itself).
+    """
+
+    with partial_path.open("r+b") as stream:
+        os.fsync(stream.fileno())
+    os.replace(partial_path, final_path)
+    if os.name != "nt":
+        folder = os.open(final_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
+
+
 def write_session_nwbs(
     config: SessionConfig,
     data: AcquisitionData,
@@ -1660,7 +1681,7 @@ def write_session_nwbs(
             )
         )
     for report, (_, partial_path) in zip(reports, paths, strict=True):
-        os.replace(partial_path, report.path)
+        _durable_replace(partial_path, report.path)
     if on_progress is not None:
         on_progress(
             FinalizationProgress(
@@ -1765,7 +1786,7 @@ def recover_or_resume_session_nwbs(
         )
     for report, (final_path, partial_path) in zip(reports, paths, strict=True):
         if not final_path.exists():
-            os.replace(partial_path, report.path)
+            _durable_replace(partial_path, report.path)
     if on_progress is not None:
         on_progress(
             FinalizationProgress(

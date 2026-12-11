@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.13 - 2026-12-11
+
+### Fixed
+
+- **Saved NWB files are on disk before the recovery copy is deleted.** When a recording
+  finished, DBF checked each NWB file, renamed it into place, and then deleted the
+  recovery copy. The file's contents could still be waiting in Windows' write cache,
+  so a power cut in the seconds after "complete" could leave damaged files with no
+  recovery copy left. Each file is now written through to disk before it is renamed,
+  and the recovery copy is deleted only after that. This applies to recovery of an
+  interrupted recording too.
+
 ## 0.4.12 - 2026-12-11
 
 ### Fixed
