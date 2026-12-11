@@ -8,6 +8,23 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.26 - 2026-12-11
+
+### Fixed
+
+- **RWD with two cameras: lining up the cameras' first frames no longer trusts a single
+  delivery time.** At the start of each run DBF checks that both cameras' first frames
+  fall on one trigger grid. It compared the moment each first frame reached the PC, so
+  one frame delayed by Windows could:
+  - restart the run for nothing (this happened three times in a 2.5-hour bench run at
+    120 Hz), or
+  - hide a real missed trigger on the other camera, leaving every 560 nm frame two
+    slots early.
+
+  DBF now uses the earliest arrival over each camera's first two frames and holds the
+  run until both are compared, so nothing is recorded before the check. Simulator-tested
+  only.
+
 ## 0.4.25 - 2026-12-11
 
 ### Changed

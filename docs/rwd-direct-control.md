@@ -217,7 +217,10 @@ across runs.
 - a frame early, late, or after a missed slot (beyond a quarter period);
 - a frame from a camera no enabled LED triggers;
 - a first frame arriving too late to prove its initial phase, including run zero;
-- first frames of two cameras that do not line up within half a period;
+- first frames of two cameras that do not line up within half a period, judged from
+  the earliest arrival over each camera's first two frames, so one late delivery
+  neither raises a false restart nor hides the other camera's missed first trigger
+  (since 0.4.26; the run is held until both cameras are compared);
 - no frame within 2 s of a start, or 0.5 s past a slot's expected arrival;
 - after a restart, an enable-to-first-frame delay more than half a period longer
   than the shortest delay measured so far. This catches a camera that missed its first
