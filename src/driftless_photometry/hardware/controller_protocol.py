@@ -11,6 +11,7 @@ from typing import Any
 PROTOCOL_VERSION = 1
 _PREFIX = b"DBP1|"
 _MAX_LINE_BYTES = 16_384
+_CHECKSUM_DIGITS = frozenset(b"0123456789ABCDEF")
 
 
 class ProtocolError(RuntimeError):
@@ -59,6 +60,18 @@ class MalformedControllerLine:
     reason: str
 
 
+def _canonical(document: object) -> bytes:
+    """Sorted keys, no spaces, UTF-8 as is, no NaN or Infinity: the one wire spelling."""
+
+    return json.dumps(
+        document, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+    ).encode("utf-8")
+
+
+def _refuse_constant(name: str) -> object:
+    raise ValueError(f"{name} is not valid protocol JSON")
+
+
 def encode_message(message: ControllerMessage) -> bytes:
     """Encode one canonical UTF-8 JSON message with a CRC32 and newline delimiter."""
 
@@ -68,7 +81,10 @@ def encode_message(message: ControllerMessage) -> bytes:
         "type": message.message_type.value,
         "version": PROTOCOL_VERSION,
     }
-    body = json.dumps(document, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    try:
+        body = _canonical(document)
+    except ValueError as error:  # NaN or Infinity in the payload
+        raise ProtocolError(f"controller message cannot be encoded: {error}") from error
     checksum = f"{zlib.crc32(body) & 0xFFFFFFFF:08X}".encode("ascii")
     return _PREFIX + body + b"|" + checksum + b"\n"
 
@@ -85,17 +101,17 @@ def decode_message(line: bytes) -> ControllerMessage:
         body, checksum_text = stripped[len(_PREFIX) :].rsplit(b"|", 1)
     except ValueError as error:
         raise ProtocolError("controller message has no checksum") from error
-    try:
-        received_checksum = int(checksum_text, 16)
-    except ValueError as error:
-        raise ProtocolError("controller message checksum is not hexadecimal") from error
+    # Exactly eight upper-case digits: int(..., 16) alone also took "0x", "_", spaces.
+    if len(checksum_text) != 8 or not set(checksum_text) <= _CHECKSUM_DIGITS:
+        raise ProtocolError("controller message checksum is not eight hexadecimal digits")
+    received_checksum = int(checksum_text, 16)
     expected_checksum = zlib.crc32(body) & 0xFFFFFFFF
     if received_checksum != expected_checksum:
         raise ProtocolError("controller message checksum mismatch")
     try:
-        document = json.loads(body)
+        document = json.loads(body, parse_constant=_refuse_constant)
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
-        # ValueError also covers integers beyond Python's digit limit.
+        # ValueError also covers integers beyond Python's digit limit, NaN and Infinity.
         raise ProtocolError("controller message is not valid UTF-8 JSON") from error
     if not isinstance(document, dict) or set(document) != {
         "payload",
@@ -104,8 +120,10 @@ def decode_message(line: bytes) -> ControllerMessage:
         "version",
     }:
         raise ProtocolError("controller message schema is invalid")
-    if document["version"] != PROTOCOL_VERSION:
-        raise ProtocolError(f"unsupported controller protocol version: {document['version']}")
+    version = document["version"]
+    # bool is an int and 1.0 == 1, so compare the type too: "version": true is not 1.
+    if type(version) is not int or version != PROTOCOL_VERSION:
+        raise ProtocolError(f"unsupported controller protocol version: {version!r}")
     if not isinstance(document["sequence"], int) or isinstance(document["sequence"], bool):
         raise ProtocolError("controller message sequence must be an integer")
     if document["sequence"] < 0:
@@ -116,6 +134,10 @@ def decode_message(line: bytes) -> ControllerMessage:
         message_type = MessageType(document["type"])
     except ValueError as error:
         raise ProtocolError(f"unknown controller message type: {document['type']}") from error
+    # One spelling per message (sorted keys, no spaces, no duplicate keys), so the
+    # checksum covers exactly what is decoded.
+    if _canonical(document) != body:
+        raise ProtocolError("controller message JSON is not canonical")
     return ControllerMessage(message_type, document["sequence"], document["payload"])
 
 
