@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -250,6 +251,10 @@ def test_a_spool_from_a_session_folder_recovers_into_animal_date_folders(tmp_pat
     spool = SessionSpool(config, chunk_size=2)
     _submit_frames(spool, 3)
     spool.close()
+    provenance_path = spool.path / "runtime_provenance.json"
+    provenance = json.loads(provenance_path.read_text(encoding="utf-8"))
+    provenance["application_version"] = "0.4.3"
+    provenance_path.write_text(json.dumps(provenance), encoding="utf-8")
 
     recovered = recover_session_spool(spool.path)
 
@@ -257,6 +262,22 @@ def test_a_spool_from_a_session_folder_recovers_into_animal_date_folders(tmp_pat
     assert recovered.nwb.path.parent == tmp_path / "animal-01" / date / "Photometry"
     assert len(list(recovered.nwb.path.parent.glob("*_session_log.txt"))) == 1
     assert not list(old_folder.rglob("*.nwb"))
+
+
+def test_an_output_folder_named_like_the_session_is_kept_for_current_spools(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "cohort-7"
+    config = demo_config(root, fiber_count=2, width_px=32, height_px=24).model_copy(
+        update={"session_id": "cohort-7"}
+    )
+    spool = SessionSpool(config, chunk_size=2)
+    _submit_frames(spool, 3)
+    spool.close()
+
+    recovered = recover_session_spool(spool.path)
+
+    assert recovered.nwb.path.is_relative_to(root / "animal-01")
 
 
 def test_a_spool_still_being_recorded_is_neither_listed_nor_recovered(tmp_path: Path) -> None:

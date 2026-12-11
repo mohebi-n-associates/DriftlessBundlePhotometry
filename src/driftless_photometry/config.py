@@ -52,6 +52,11 @@ class EdgeSelection(StrEnum):
 
 
 ANIMAL_ID_PATTERN = r"^[A-Za-z0-9_.-]+$"
+WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"{device}{number}" for device in ("COM", "LPT") for number in range(1, 10)}
+)
+"""Names Windows keeps for devices; a folder cannot take one, with or without a suffix."""
 
 
 class ROIConfig(BaseModel):
@@ -77,6 +82,23 @@ class ROIConfig(BaseModel):
     )
     camera2_center_y_px: float | None = Field(default=None, ge=0)
     camera2_radius_px: float | None = Field(default=None, ge=1)
+
+    @field_validator("animal_id")
+    @classmethod
+    def validate_animal_folder_name(cls, value: str) -> str:
+        # The animal ID names a folder. Dots and underscores at its ends are dropped from
+        # that name, so an ID of only those would share the folder of blank animals, and
+        # Windows refuses device names such as CON or COM1 as folder names.
+        if not value.strip("._"):
+            raise ValueError(
+                f"animal ID {value!r} needs a letter, digit, or hyphen; it names a folder"
+            )
+        if value.split(".")[0].upper() in WINDOWS_RESERVED_NAMES:
+            raise ValueError(
+                f"animal ID {value!r} is a name Windows reserves for a device and cannot "
+                f"name a folder; add to it (for example {value}-1)"
+            )
+        return value
 
     @model_validator(mode="after")
     def validate_camera2_geometry(self) -> ROIConfig:
@@ -828,7 +850,9 @@ def demo_config(
         experimenter="Simulator",
         output_directory=output_directory,
         recording_duration_s=recording_duration_s,
-        session_start_time=started,
+        # Kept in this computer's time zone so the date and time in file names stay the
+        # same when the recording is recovered on a computer in another zone.
+        session_start_time=started.astimezone(),
         source=RWDSourceConfig() if system == "rwd" else CustomSourceConfig(),
         camera=camera,
         rois=rois,

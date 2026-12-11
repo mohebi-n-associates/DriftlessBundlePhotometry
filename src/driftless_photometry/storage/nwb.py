@@ -69,7 +69,7 @@ from driftless_photometry.roi import (
 from driftless_photometry.settings import NWB_SETTINGS_SCRATCH_NAME, settings_json
 
 from .frames import FrameStream
-from .session_folder import animal_folder, animal_name, session_stamp, without_session_folder
+from .session_folder import animal_folder, animal_name, session_stamp
 
 if TYPE_CHECKING:
     from numpy.typing import NDArray
@@ -444,7 +444,7 @@ def _create_nwbfile(config: SessionConfig, roi: ROIConfig, data: AcquisitionData
         was_generated_by=[["driftless-bundle-photometry", __version__]],
     )
     nwbfile.add_scratch(
-        settings_json(without_session_folder(config)),
+        settings_json(config),
         name=NWB_SETTINGS_SCRATCH_NAME,
         description=(
             "Versioned complete application settings used for this recording, including "
@@ -1225,7 +1225,7 @@ def _round_trip_verify(
         if NWB_SETTINGS_SCRATCH_NAME not in nwbfile.scratch:
             raise RuntimeError("NWB round-trip settings snapshot is missing")
         stored_settings = json.loads(str(nwbfile.get_scratch(NWB_SETTINGS_SCRATCH_NAME)))
-        expected_settings = json.loads(settings_json(without_session_folder(config)))
+        expected_settings = json.loads(settings_json(config))
         if (
             stored_settings.get("format") != expected_settings["format"]
             or stored_settings.get("settings") != expected_settings["settings"]
@@ -1518,6 +1518,45 @@ def _roi_output_paths(config: SessionConfig, roi: ROIConfig) -> tuple[Path, Path
         output_directory / f"{stem}.nwb",
         output_directory / f"{stem}.partial.nwb",
     )
+
+
+FILE_NAME_MAX_CHARS = 255
+"""The longest file or folder name Windows, macOS, and common Linux file systems take."""
+
+WINDOWS_PATH_MAX_CHARS = 259
+"""Windows' classic MAX_PATH (260) less the terminating NUL. HDF5 and many tools still
+use the classic API, so DBF keeps every output path within it."""
+
+
+def check_output_paths(config: SessionConfig, *, windows: bool | None = None) -> None:
+    """Refuse, before a recording starts, ROI file names that could not be written.
+
+    Checks that no two ROIs share a file, that no name is longer than a file system
+    takes, that on Windows (``windows`` defaults to this computer) no path passes
+    MAX_PATH, and that no file already exists. The same checks at the end of a recording
+    would come too late: the data would have to be recovered by hand.
+    """
+
+    if windows is None:
+        windows = os.name == "nt"
+    paths = [_roi_output_paths(config, roi) for roi in config.enabled_rois]
+    _require_distinct_paths(paths)
+    for path in (path for pair in paths for path in pair):
+        long_names = [part for part in path.parts if len(part) > FILE_NAME_MAX_CHARS]
+        if long_names:
+            raise ValueError(
+                f"an output file or folder name would be {len(long_names[0])} characters, "
+                f"over the {FILE_NAME_MAX_CHARS}-character limit; shorten the animal ID, "
+                f"brain region, or ROI label: {long_names[0]}"
+            )
+        if windows and len(str(path)) > WINDOWS_PATH_MAX_CHARS:
+            raise ValueError(
+                f"an output path would be {len(str(path))} characters, over Windows' "
+                f"{WINDOWS_PATH_MAX_CHARS}-character limit; choose a shorter output folder "
+                f"or shorten the animal ID, brain region, or ROI label: {path}"
+            )
+        if path.exists():
+            raise FileExistsError(f"ROI output already exists: {path}")
 
 
 def _require_distinct_paths(paths: list[tuple[Path, Path]]) -> None:

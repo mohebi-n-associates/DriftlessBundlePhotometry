@@ -8,6 +8,23 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.63 - 2026-12-11
+
+### Fixed
+
+- A recording whose file names would be too long for the file system, or (on Windows)
+  whose paths would pass 259 characters, is now refused before it starts. Before, the
+  problem appeared only when the files were saved at the end. An output file that
+  already exists is also refused at the start.
+- Windows device names (`CON`, `NUL`, `COM1` …) and IDs made only of dots or
+  underscores can no longer be used as animal IDs, because they cannot name a folder.
+- Recordings keep the recording computer's time zone. Recovering one on a computer in
+  another time zone now resumes it under the same file names instead of writing a
+  second set.
+- Recovery moves files out of an old `<root>/<session ID>/` folder only for recordings
+  made by DBF 0.4.3 or earlier. An output folder that happened to share the session's
+  name was wrongly left for its parent.
+
 ## 0.4.62 - 2026-12-11
 
 ### Fixed

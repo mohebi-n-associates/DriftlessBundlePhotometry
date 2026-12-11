@@ -7,7 +7,7 @@ from .capacity import (
     estimate_session_bytes,
 )
 from .frames import FrameStream
-from .nwb import NWBWriteReport, write_session_nwb, write_session_nwbs
+from .nwb import NWBWriteReport, check_output_paths, write_session_nwb, write_session_nwbs
 from .recovery import (
     RecoveryReport,
     SpoolInspection,
@@ -36,6 +36,7 @@ __all__ = [
     "SpoolError",
     "SpoolInspection",
     "StorageCapacity",
+    "check_output_paths",
     "check_storage_capacity",
     "discover_session_spools",
     "estimate_session_bytes",

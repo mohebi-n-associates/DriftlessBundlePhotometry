@@ -18,7 +18,7 @@ import json
 import struct
 import zlib
 from collections import Counter
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -65,9 +65,24 @@ def animal_folder(config: SessionConfig, roi: ROIConfig) -> Path:
     return (
         config.output_directory.expanduser().resolve()
         / animal_name(roi)
-        / f"{config.session_start_time.astimezone():%Y-%m-%d}"
+        / f"{local_start_time(config):%Y-%m-%d}"
         / PHOTOMETRY_FOLDER_NAME
     )
+
+
+def local_start_time(config: SessionConfig) -> datetime:
+    """The recording's start in the time zone of the computer that recorded it.
+
+    Since 0.4.63 the start time keeps that zone's offset, so a recording recovered on a
+    computer in another zone keeps its file names and resumes rather than writing a
+    second set. Earlier recordings stored UTC only; this computer's zone stands in.
+    """
+
+    start = config.session_start_time
+    offset = start.utcoffset()
+    if offset is None or offset == timedelta(0):
+        return start.astimezone()
+    return start
 
 
 def animal_name(roi: ROIConfig) -> str:
@@ -83,7 +98,7 @@ def session_stamp(config: SessionConfig) -> str:
     the first one's names.
     """
 
-    return f"{config.session_start_time.astimezone():%Y-%m-%d_%H%M%S}"
+    return f"{local_start_time(config):%Y-%m-%d_%H%M%S}"
 
 
 def session_file_name(config: SessionConfig, roi: ROIConfig, name: str) -> str:
@@ -92,14 +107,24 @@ def session_file_name(config: SessionConfig, roi: ROIConfig, name: str) -> str:
     return f"{animal_name(roi)}_{session_stamp(config)}_{name}"
 
 
-def without_session_folder(config: SessionConfig) -> SessionConfig:
+SESSION_FOLDER_LAST_VERSION = (0, 4, 3)
+"""The last DBF version that wrote recordings into ``<root>/<session ID>/``."""
+
+
+def without_session_folder(config: SessionConfig, recorded_by_version: str) -> SessionConfig:
     """The configuration with the operator's output root.
 
     Before 0.4.4 a recording was written to ``<root>/<session ID>/`` and its spool kept
-    that folder as its output directory. Recovering such a spool, or reloading settings
-    from its NWB, must use the root rather than nest inside the old folder.
+    that folder as its output directory. Recovering such a spool must use the root
+    rather than nest inside the old folder. Only recordings made by those versions are
+    changed: an output root that merely shares its name with the session ID is kept.
     """
 
+    parts = recorded_by_version.split("+")[0].split(".")[:3]
+    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+        return config
+    if tuple(int(part) for part in parts) > SESSION_FOLDER_LAST_VERSION:
+        return config
     root = Path(config.output_directory)
     if root.name == _safe(config.session_id):
         return config.model_copy(update={"output_directory": root.parent})
@@ -166,7 +191,7 @@ def session_log_text(config: SessionConfig, data: AcquisitionData) -> str:
     start = config.session_start_time
 
     def clock(seconds: float) -> str:
-        wall = (start + timedelta(seconds=seconds)).astimezone()
+        wall = local_start_time(config) + timedelta(seconds=seconds)
         return f"{seconds:10.3f} s  {wall:%H:%M:%S}.{wall.microsecond // 1000:03d}"
 
     lines = [
@@ -177,7 +202,8 @@ def session_log_text(config: SessionConfig, data: AcquisitionData) -> str:
         f"Description:        {config.session_description}",
         f"Experimenter:       {config.experimenter}",
         f"Lab / institution:  {config.lab or '-'} / {config.institution or '-'}",
-        f"Started:            {start.astimezone():%Y-%m-%d %H:%M:%S %Z} ({start.isoformat()})",
+        f"Started:            {local_start_time(config):%Y-%m-%d %H:%M:%S %Z} "
+        f"({start.isoformat()})",
         f"System:             {profile_for(config.source).display_name}",
         f"Camera:             {config.camera.requested_fps:g} Hz, exposure "
         f"{config.camera.exposure_us / 1000:g} ms, gain {config.camera.gain:g} dB"
@@ -300,7 +326,7 @@ def write_session_artifacts(
         )
     settings = (
         json.dumps(
-            settings_document(without_session_folder(config)),
+            settings_document(config),
             indent=2,
             sort_keys=True,
             ensure_ascii=False,

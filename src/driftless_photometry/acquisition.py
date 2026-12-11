@@ -35,6 +35,7 @@ from driftless_photometry.storage import (
     SpoolBackpressureError,
     SpoolError,
     StorageCapacity,
+    check_output_paths,
     check_storage_capacity,
     load_session_spool,
     write_session_nwbs,
@@ -582,6 +583,7 @@ class AcquisitionEngine:
                 else duration_s
             )
             storage_capacity = check_storage_capacity(config, capacity_s)
+            check_output_paths(config)
             start = StartCondition.for_recording(config)
             prepare = getattr(source, "prepare_recording", None)
             if prepare is not None:

@@ -431,8 +431,10 @@ class SessionSpool:
                     elif isinstance(work, _EventMarkWork):
                         self._write_line(mark_file, asdict(work.mark), "event_mark_count")
                     elif isinstance(work, _StartTimeWork):
+                        # The rig reports UTC; keep the recording's own time zone.
+                        zone = self.config.session_start_time.tzinfo
                         self.config = self.config.model_copy(
-                            update={"session_start_time": work.value}
+                            update={"session_start_time": work.value.astimezone(zone)}
                         )
                         _atomic_write_json(
                             self.path / "config.json", self.config.model_dump(mode="json")
