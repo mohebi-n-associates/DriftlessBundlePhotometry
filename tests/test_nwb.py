@@ -258,6 +258,32 @@ def test_legacy_per_roi_nwbs_restore_available_sibling_settings(
     assert warnings and "legacy NWB" in warnings[0]
 
 
+def test_each_nwb_is_synced_to_disk_before_it_is_promoted(tmp_path: Path, monkeypatch) -> None:
+    import os
+
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    synced: set[int] = set()
+    unsynced: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(fd: int) -> None:
+        synced.add(os.fstat(fd).st_ino)
+        real_fsync(fd)
+
+    def replace(source, target) -> None:
+        if str(target).endswith(".nwb") and os.stat(source).st_ino not in synced:
+            unsynced.append(str(target))
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(os, "replace", replace)
+    reports = write_session_nwbs(config, data, calibration_image=frames[0])
+
+    assert len(reports) == 2 and all(report.path.exists() for report in reports)
+    assert not unsynced
+    assert {os.stat(report.path).st_ino for report in reports} <= synced
+
+
 def test_nwb_without_raw_frames_retains_frame_provenance(tmp_path: Path) -> None:
     config, data, frames = _golden_data(tmp_path, raw_capture=False)
     wavelength_images = {
