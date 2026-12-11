@@ -1601,7 +1601,14 @@ def _validate_roi_nwb(
             # DBF does not collect animal age (operator decision, 2026-11-11), and a
             # placeholder would be false data. DANDI requires an age, so it must be
             # added to the Subject before upload there.
-            ignore=["check_data_orientation", "check_subject_age"],
+            # Invalid-time spans may all start at one instant (two malformed controller
+            # frames read together); that check, meant for placeholder start times,
+            # made such a recording impossible to save or recover.
+            ignore=[
+                "check_data_orientation",
+                "check_subject_age",
+                "check_time_intervals_start_time_not_constant",
+            ],
         )
         if message is not None
     )
