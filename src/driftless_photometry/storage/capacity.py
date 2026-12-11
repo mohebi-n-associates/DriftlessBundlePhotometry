@@ -44,15 +44,28 @@ def estimate_session_bytes(config: SessionConfig, duration_s: float) -> tuple[in
     if config.camera.raw_capture:
         # Raw frames exist once in the spool and once in every independently useful ROI NWB.
         per_frame += config.camera.width_px * config.camera.height_px * 2 * (1 + roi_file_count)
-    references = (
-        (1 + len(config.enabled_channels))
-        * config.camera.width_px
-        * config.camera.height_px
-        * 2
-        * (1 + roi_file_count)
-    )
-    estimated = math.ceil((frame_count * per_frame + references) * _NWB_AND_SPOOL_OVERHEAD_FACTOR)
-    return frame_count, estimated
+    estimated = math.ceil(frame_count * per_frame * _NWB_AND_SPOOL_OVERHEAD_FACTOR)
+    return frame_count, estimated + _reference_image_bytes(config)
+
+
+def _reference_image_bytes(config: SessionConfig) -> int:
+    """Every still image a session writes, at its uncompressed size (an upper bound).
+
+    Per wavelength, each ROI's NWB holds the raw and mean reference (uint16) and four RGB
+    views (fixed-scale and auto-contrast maps and overlays), and holds one calibration
+    frame. The spool keeps the calibration frame and each wavelength's raw and mean
+    reference, and every animal folder gets one RGB PNG map per wavelength. Before
+    0.4.31 only one uint16 image per wavelength per file was counted.
+    """
+
+    pixels = config.camera.width_px * config.camera.height_px
+    wavelengths = len(config.enabled_channels)
+    roi_files = len(config.enabled_rois)
+    animals = len({roi.animal_id for roi in config.enabled_rois})
+    spool = (1 + 2 * wavelengths) * 2
+    per_nwb = 2 + wavelengths * (2 * 2 + 4 * 3)
+    pngs = animals * wavelengths * 3
+    return pixels * (spool + roi_files * per_nwb + pngs)
 
 
 def check_storage_capacity(

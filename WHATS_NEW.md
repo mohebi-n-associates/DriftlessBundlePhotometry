@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.31 - 2026-12-11
+
+### Fixed
+
+- **The free-space check before a recording counts every saved image.** Each ROI's NWB
+  file holds, per wavelength, the raw and mean reference images and four colour ROI
+  views. Each animal folder also gets a PNG map per wavelength. The check counted only
+  one image per wavelength per file, so with large frames and many ROIs it could
+  approve a disk that then filled while saving. It now counts all of them at full size,
+  a safe upper bound because the images are compressed on disk. Short recordings with
+  many ROIs may now need a little more free space than before.
+
 ## 0.4.30 - 2026-12-11
 
 ### Fixed

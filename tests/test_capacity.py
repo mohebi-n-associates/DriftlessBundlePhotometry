@@ -91,3 +91,34 @@ def test_small_frame_simulator_capacity_bounds_complete_without_queue_loss(
     assert result.diagnostics.dropped_frames == 0
     assert result.diagnostics.spool.peak_queue_depth <= 64
     assert result.diagnostics.spool.committed_frames == int(requested_fps)
+
+
+def test_capacity_estimate_covers_the_images_a_session_actually_writes(tmp_path: Path) -> None:
+    import h5py
+
+    from driftless_photometry.acquisition import AcquisitionEngine
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.hardware import SimulatedRig
+    from driftless_photometry.storage import estimate_session_bytes
+
+    config = demo_config(tmp_path, fiber_count=3, width_px=320, height_px=240)
+    _frames, estimated = estimate_session_bytes(config, 0.05)
+
+    result = AcquisitionEngine().run(config, SimulatedRig(config), duration_s=0.05)
+
+    # Real camera images compress far less than the simulator's, so count every still
+    # image at its uncompressed size, plus the PNG maps.
+    image_bytes = 0
+    for report in result.reports:
+        with h5py.File(report.path, "r") as nwb:
+            images = nwb["processing/photometry"]
+            image_bytes += sum(
+                dataset.nbytes
+                for group in ("calibration_images", "wavelength_roi_images")
+                for dataset in images[group].values()
+            )
+    image_bytes += sum(path.stat().st_size for path in tmp_path.rglob("*.png"))
+    # Before 0.4.31 one uint16 image per wavelength per file was counted, so the
+    # estimate fell short of the images alone.
+    assert estimated >= image_bytes
+    assert estimated < 5 * image_bytes  # conservative, not absurd
