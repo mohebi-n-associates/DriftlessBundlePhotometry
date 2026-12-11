@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.56 - 2026-12-11
+
+### Fixed
+
+- **Settings that cannot work are refused up front.**
+  - A fiber circle smaller than 1 pixel in radius was accepted, then made the recording
+    fail at its first frame; the minimum radius is now 1 pixel.
+  - The Custom (simulated) system's frame rate is now limited to 1–1000 Hz. It had no
+    upper limit, and a huge value sized the recording buffer accordingly.
+- **Camera values above the chosen bit depth are reported.** If a camera delivers
+  numbers larger than its configured bit depth allows (for example data shifted into
+  the high bits), every fiber reads as saturated. DBF now logs a
+  `camera_values_over_bit_depth` event, once per recording, telling you to check the
+  camera's pixel format.
+
 ## 0.4.55 - 2026-12-11
 
 ### Fixed

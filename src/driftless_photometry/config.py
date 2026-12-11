@@ -67,14 +67,16 @@ class ROIConfig(BaseModel):
     sensor_type: str = Field(min_length=1, max_length=128)
     center_x_px: float = Field(ge=0)
     center_y_px: float = Field(ge=0)
-    radius_px: float = Field(gt=0)
+    # A radius of at least 1 px always covers a pixel centre; smaller circles could hold
+    # none, and the recording then failed at its first frame.
+    radius_px: float = Field(ge=1)
     camera2_center_x_px: float | None = Field(
         default=None,
         ge=0,
         description="Center on the second camera (RWD 560 nm), placed separately.",
     )
     camera2_center_y_px: float | None = Field(default=None, ge=0)
-    camera2_radius_px: float | None = Field(default=None, gt=0)
+    camera2_radius_px: float | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def validate_camera2_geometry(self) -> ROIConfig:
@@ -481,7 +483,8 @@ CUSTOM_PROFILE = SystemProfile(
     camera_count=1,
     wavelength_cameras=dict.fromkeys(_CUSTOM_WAVELENGTHS, 1),
     allowed_wavelength_sets=None,
-    frame_rate_range_hz=None,
+    # Bounded so the spool queue, sized in seconds of frames, stays bounded too.
+    frame_rate_range_hz=(1.0, 1000.0),
     integer_frame_rate=False,
     minimum_exposure_us=None,
     exposure_margin_us=None,
