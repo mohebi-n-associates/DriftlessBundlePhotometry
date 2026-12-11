@@ -361,6 +361,28 @@ def test_rwd_rig_refuses_models_other_than_the_r821(tmp_path: Path) -> None:
     assert not bench.board.is_open
 
 
+def test_rwd_rig_refuses_unvalidated_firmware_unless_the_settings_allow_it(
+    tmp_path: Path,
+) -> None:
+    bench = Bench(_config(tmp_path))
+    bench.board.firmware = (2, 1, 0)
+
+    with pytest.raises(
+        AcquisitionFault, match=r"firmware 2\.1\.0.*bench-validated on firmware 2\.0\.0"
+    ):
+        bench.run(1.0)
+    assert not bench.board.is_open and not bench.board.state.light_on
+
+    payload = _config(tmp_path).model_dump()
+    payload["source"]["allow_unvalidated_firmware"] = True
+    allowed = Bench(SessionConfig.model_validate(payload))
+    allowed.board.firmware = (2, 1, 0)
+    packets = allowed.run(0.5)
+    connected = next(e for e in events_of(packets) if e.event == "rwd_controller_connected")
+    assert "NOT bench-validated" in connected.detail
+    assert frames_of(packets)
+
+
 def test_rwd_rig_port_selection(tmp_path: Path) -> None:
     with pytest.raises(AcquisitionFault, match="no FTDI serial port"):
         Bench(_config(tmp_path), ports=()).run(1.0)

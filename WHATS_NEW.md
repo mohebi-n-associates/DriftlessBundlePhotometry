@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.25 - 2026-12-11
+
+### Changed
+
+- **RWD: controller firmware other than the tested version is refused unless you allow
+  it.** DBF works out each frame's wavelength from how the controller's LED sequence
+  behaves, and that was measured on firmware 2.0.0 only. A controller with different
+  firmware could start its sequence differently and give every frame the wrong
+  wavelength without any check noticing. DBF now refuses other firmware with a message
+  naming it. To drive it anyway, tick **Allow unvalidated controller firmware** in the
+  RWD hardware panel (saved with the settings), and validate the rig before recording
+  animals. The device check shows the firmware and whether it is validated, and such
+  sessions say so in their `rwd_controller_connected` event. Units on 2.0.0 work as
+  before.
+
 ## 0.4.24 - 2026-12-11
 
 ### Fixed

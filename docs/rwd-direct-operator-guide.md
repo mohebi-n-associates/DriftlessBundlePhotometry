@@ -81,6 +81,12 @@ before starting DBF, because only one program can use the controller's port.
 4. **RWD hardware panel:**
    - **Controller port:** *Auto* works when the controller is the only FTDI device.
      Otherwise choose its COM port. Use *Refresh* after plugging it in.
+   - **Allow unvalidated controller firmware:** leave unticked. DBF works out each
+     frame's wavelength from controller behavior measured on firmware 2.0.0, so it
+     refuses other firmware; the device check names the firmware it found. Tick this
+     only to drive different firmware, and validate the rig with it before recording
+     animals. Sessions on other firmware say so in their `rwd_controller_connected`
+     event.
    - **TTL outputs:** tick an output to drive it during the recording. **Edit…**
      sets its program:
      - the pulse frequency and width;

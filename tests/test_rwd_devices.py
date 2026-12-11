@@ -50,6 +50,15 @@ def test_device_check_reports_the_controller_and_both_cameras(tmp_path: Path) ->
     assert not board.runs
 
 
+def test_device_check_names_unvalidated_controller_firmware(tmp_path: Path) -> None:
+    board = SimulatedRWDBoard(clock=VirtualClock(), firmware=(2, 1, 0))
+    report, _board = _check(rwd_config(tmp_path), board=board, cameras=CAMERAS)
+
+    assert not report.controller.ok
+    assert "firmware 2.1.0" in report.controller.detail
+    assert "not bench-validated" in report.controller.detail
+
+
 def test_device_check_names_each_missing_device(tmp_path: Path) -> None:
     report, _board = _check(rwd_config(tmp_path), cameras=CAMERAS[:1], ports=())
 

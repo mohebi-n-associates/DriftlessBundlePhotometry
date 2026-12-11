@@ -514,7 +514,8 @@ caller passes `allow_unsafe=True`, which no DBF code does.
   - Every board frame passed the CRC check, and none were malformed.
   - The board acknowledged both queries.
   - It reported firmware 2.0.0, build 37619 with the `OFRS` magic, and model code 0. The
-    unit's label reads R821.
+    unit's label reads R821. Since 0.4.25 DBF refuses other firmware versions unless
+    the settings allow unvalidated firmware, because the phase rules were measured here.
   - It sent heartbeats about once per second throughout.
   - A repeat probe with a 20 s window produced no visible light from the fiber
     (operator observation), so the handshake alone does not start excitation.

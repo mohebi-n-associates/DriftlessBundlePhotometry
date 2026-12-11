@@ -145,7 +145,11 @@ def test_sources_round_trip_as_discriminated_custom_or_rwd_kinds(tmp_path: Path)
         "kind": "rwd",
         "controller_port": None,
         "ttl_outputs": [],
+        "allow_unvalidated_firmware": False,
     }
+    legacy = rwd.model_dump(mode="json")
+    del legacy["source"]["allow_unvalidated_firmware"]  # settings before 0.4.25
+    assert SessionConfig.model_validate(legacy).source == RWDSourceConfig()
 
     with pytest.raises(ValidationError):
         SessionConfig.model_validate({**base.model_dump(mode="json"), "source": {"kind": "native"}})

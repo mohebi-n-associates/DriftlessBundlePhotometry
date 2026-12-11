@@ -408,6 +408,13 @@ class RWDSourceConfig(BaseModel):
         max_length=4,
         description="Pulse trains to drive while recording; outputs not listed stay off.",
     )
+    allow_unvalidated_firmware: bool = Field(
+        default=False,
+        description=(
+            "Drive a controller whose firmware differs from the bench-validated version. "
+            "The phase-derived wavelength rules were measured on that firmware only."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_output_ports(self) -> RWDSourceConfig:
