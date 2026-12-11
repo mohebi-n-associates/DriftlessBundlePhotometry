@@ -76,3 +76,20 @@ def test_transport_context_closes_after_error() -> None:
         pass
     assert decode_message(fake.writes[-1]).message_type is MessageType.STOP
     assert fake.is_open is False
+
+
+def test_transport_delivers_a_damaged_line_and_its_neighbours() -> None:
+    from driftless_photometry.hardware import MalformedControllerLine
+
+    stop = ControllerMessage(MessageType.STOP, 12, {})
+    damaged = bytearray(encode_message(ControllerMessage(MessageType.EXPOSURE, 11, {})))
+    damaged[12] ^= 1
+    fake = _FakeSerial(bytes(damaged) + encode_message(stop))
+    transport = SerialControllerTransport("COM7", serial_factory=_factory(fake))
+    transport.open()
+
+    results = transport.read_available()
+
+    assert isinstance(results[0], MalformedControllerLine)
+    assert results[1] == stop  # before 0.4.38 the final STOP report could be stranded
+    assert transport.read_available() == ()

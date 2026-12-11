@@ -10,6 +10,7 @@ from typing import Protocol
 from .controller_protocol import (
     PROTOCOL_VERSION,
     ControllerMessage,
+    MalformedControllerLine,
     MessageStreamDecoder,
     MessageType,
     encode_message,
@@ -91,12 +92,13 @@ class SerialControllerTransport:
             self._next_sequence += 1
             return sequence
 
-    def read_available(self) -> tuple[ControllerMessage, ...]:
+    def read_available(self) -> tuple[ControllerMessage | MalformedControllerLine, ...]:
+        """Every complete line received so far, in order, including malformed ones."""
+
         serial_port = self._require_open()
         waiting = serial_port.in_waiting
-        if waiting <= 0:
-            return ()
-        return self._decoder.feed(serial_port.read(waiting))
+        # Feed even with nothing new: lines already buffered must still be delivered.
+        return self._decoder.feed(serial_port.read(waiting) if waiting > 0 else b"")
 
     def close(self) -> None:
         serial_port = self._serial
