@@ -463,3 +463,19 @@ def test_per_exposure_records_are_numeric_and_compressed(tmp_path: Path) -> None
                 if "timestamps" in series:
                     assert series["timestamps"].compression == "gzip", name
                     assert series["data"].compression == "gzip", name
+
+
+def test_simulator_recordings_are_marked_simulated_not_a_thorlabs_camera(tmp_path: Path) -> None:
+    from driftless_photometry.acquisition import AcquisitionEngine
+    from driftless_photometry.hardware import SimulatedRig
+
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    result = AcquisitionEngine().run(config, SimulatedRig(config), duration_s=0.3)
+
+    with NWBHDF5IO(result.reports[0].path, mode="r", load_namespaces=True) as io:
+        nwb = io.read()
+        model = nwb.devices["cs505mu_camera"].model
+        assert model.model_number == "simulated camera"  # was "CS505MU" before 0.4.40
+        assert "Thorlabs" not in model.manufacturer
+        assert nwb.data_collection.startswith("SIMULATED")
+        assert "simulated" in list(nwb.keywords[:])
