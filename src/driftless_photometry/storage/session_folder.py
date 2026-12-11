@@ -15,6 +15,7 @@ output directory.
 from __future__ import annotations
 
 import json
+import os
 import struct
 import zlib
 from collections import Counter
@@ -162,6 +163,12 @@ def roi_maps(
 def write_png(path: Path, rgb: NDArray[np.uint8]) -> None:
     """Write an RGB uint8 image as a PNG without any imaging dependency."""
 
+    path.write_bytes(png_bytes(rgb))
+
+
+def png_bytes(rgb: NDArray[np.uint8]) -> bytes:
+    """An RGB uint8 image encoded as PNG."""
+
     if rgb.dtype != np.uint8 or rgb.ndim != 3 or rgb.shape[2] != 3:
         raise ValueError("PNG images must be height x width x 3 uint8")
     height, width, _ = rgb.shape
@@ -182,7 +189,7 @@ def write_png(path: Path, rgb: NDArray[np.uint8]) -> None:
         + chunk(b"IDAT", zlib.compress(rows, 6))
         + chunk(b"IEND", b"")
     )
-    path.write_bytes(png)
+    return png
 
 
 def session_log_text(config: SessionConfig, data: AcquisitionData) -> str:
@@ -338,13 +345,33 @@ def write_session_artifacts(
     folders = {animal_folder(config, roi): roi for roi in reversed(config.enabled_rois)}
     for folder, roi in folders.items():
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / session_file_name(config, roi, SESSION_LOG_NAME)).write_text(
-            log, encoding="utf-8"
+        _replace_file(
+            folder / session_file_name(config, roi, SESSION_LOG_NAME), log.encode("utf-8")
         )
-        (folder / session_file_name(config, roi, SETTINGS_NAME)).write_text(
-            settings, encoding="utf-8"
+        _replace_file(
+            folder / session_file_name(config, roi, SETTINGS_NAME), settings.encode("utf-8")
         )
         for wavelength, rgb in maps.items():
             name = session_file_name(config, roi, f"roi_map_{int(wavelength)}nm.png")
-            write_png(folder / name, rgb)
+            _replace_file(folder / name, png_bytes(rgb))
     return tuple(reversed(folders))
+
+
+def _replace_file(path: Path, content: bytes) -> None:
+    """Write ``content`` beside ``path`` and rename it into place.
+
+    A crash or full disk leaves either the earlier file or the new one, never a torn
+    one. The names carry the recording's animal, date, and time, so the only file
+    replaced is this recording's own (rewritten when recovery resumes it).
+    """
+
+    partial = path.with_name(path.name + ".partial")
+    try:
+        with partial.open("wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(partial, path)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
