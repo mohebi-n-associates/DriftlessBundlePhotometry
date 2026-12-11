@@ -26,6 +26,7 @@ from driftless_photometry.diagnostics import (
 from driftless_photometry.gui.main_window import MainWindow
 from driftless_photometry.hardware.rwd_controller_protocol import RWDLed
 from driftless_photometry.settings import load_default_settings, save_default_settings
+from tools.release import project_version
 
 WAIT_MS = 60_000
 """Upper bound for waits on worker threads; shared CI runners can be very slow, and a
@@ -241,7 +242,8 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.51"
+    # The installed metadata matches pyproject (a stale install would not).
+    assert __version__ == project_version(Path(__file__).resolve().parents[1])
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"

@@ -6,13 +6,16 @@ from pynwb import NWBHDF5IO
 
 from driftless_photometry.cli import LEGACY_RWD_SPOOL_NOTICE, build_parser, main
 from driftless_photometry.settings import configuration_from_nwb
+from tools.release import project_version
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_cli_reports_short_name_and_version(capsys) -> None:
     with pytest.raises(SystemExit, match="0"):
         build_parser().parse_args(["--version"])
 
-    assert capsys.readouterr().out == "DBF 0.4.51\n"
+    assert capsys.readouterr().out == f"DBF {project_version(ROOT)}\n"
 
 
 def test_headless_cli_writes_machine_readable_result(tmp_path: Path, capsys) -> None:
