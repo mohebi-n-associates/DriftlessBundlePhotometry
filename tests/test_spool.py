@@ -141,6 +141,28 @@ def test_spool_detects_corrupted_committed_chunk(tmp_path: Path) -> None:
         load_session_spool(spool.path)
 
 
+def test_salvage_skips_a_damaged_chunk_and_marks_its_time_invalid(tmp_path: Path) -> None:
+    config = demo_config(tmp_path, fiber_count=2, raw_capture=True, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=2)
+    _submit_frames(spool, 6)
+    spool.close()
+    damaged = sorted((spool.path / "chunks").glob("*.npz"))[1]  # frames 3 and 4
+    with damaged.open("ab") as stream:
+        stream.write(b"corrupt")
+
+    with pytest.raises(SpoolError, match="checksum mismatch"):
+        load_session_spool(spool.path)  # still refused unless salvage is asked for
+    loaded = load_session_spool(spool.path, salvage=True)
+
+    assert loaded.skipped_chunks == (damaged.name,)
+    assert loaded.data.frame_ids == [1, 2, 5, 6]
+    assert loaded.frames is not None and loaded.frames.count == 4
+    (interval,) = loaded.data.invalid_times  # the sequence gap the chunk leaves
+    assert (interval.start_time_s, interval.stop_time_s) == pytest.approx((0.1, 0.4))
+    (event,) = [e for e in loaded.data.system_events if e.event == "spool_chunk_skipped"]
+    assert damaged.name in event.detail
+
+
 def test_spool_detects_corrupted_wavelength_reference(tmp_path: Path) -> None:
     config = demo_config(
         tmp_path,

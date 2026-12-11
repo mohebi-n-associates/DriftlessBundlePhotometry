@@ -36,6 +36,8 @@ class RecoveryReport:
     spool_removed: bool
     inspection: SpoolInspection
     reused_existing_outputs: bool
+    skipped_chunks: tuple[str, ...] = ()
+    """Damaged chunks a salvage recovery left out (each marked invalid in the NWB)."""
 
     @property
     def nwb(self) -> NWBWriteReport:
@@ -82,19 +84,24 @@ def discover_session_spools(
     return tuple(inspections)
 
 
-def recover_session_spool(path: Path, *, keep_spool: bool = False) -> RecoveryReport:
+def recover_session_spool(
+    path: Path, *, keep_spool: bool = False, salvage: bool = False
+) -> RecoveryReport:
     """Recover complete or interrupted committed chunks and validate the resulting NWB.
 
     The spool is removed only after every ROI NWB has passed the full finalization
     gate. An incomplete acquisition remains explicitly marked in each NWB lifecycle
-    event table.
+    event table. With ``salvage``, damaged chunks are skipped and marked invalid (see
+    ``load_session_spool``); the spool is then always kept, since it still holds them.
     """
 
     if spool_in_use(path):
         raise SpoolError(
             f"this recording is still being written by DBF and cannot be recovered: {path}"
         )
-    loaded = load_session_spool(path)
+    loaded = load_session_spool(path, salvage=salvage)
+    if loaded.skipped_chunks:
+        keep_spool = True
     # A spool from before 0.4.4 sits in <root>/<session ID>/; recover it under the root.
     loaded = replace(loaded, config=without_session_folder(loaded.config))
     inspection = SpoolInspection(
@@ -137,6 +144,7 @@ def recover_session_spool(path: Path, *, keep_spool: bool = False) -> RecoveryRe
         spool_removed=not keep_spool,
         inspection=inspection,
         reused_existing_outputs=reused_existing_outputs,
+        skipped_chunks=loaded.skipped_chunks,
     )
 
 

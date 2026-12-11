@@ -130,6 +130,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="retain a successfully recovered spool for forensic inspection",
     )
+    parser.add_argument(
+        "--salvage",
+        action="store_true",
+        help=(
+            "with --recover-spool: skip damaged chunks instead of refusing the recording; "
+            "each skipped span is marked invalid in the NWB files and the spool is kept"
+        ),
+    )
     return parser
 
 
@@ -377,7 +385,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.recover_spool is not None:
         if args.recover_spool.name.endswith(LEGACY_RWD_SPOOL_SUFFIX):
             parser.error(LEGACY_RWD_SPOOL_NOTICE)
-        recovered = recover_session_spool(args.recover_spool, keep_spool=args.keep_spool)
+        recovered = recover_session_spool(
+            args.recover_spool, keep_spool=args.keep_spool, salvage=args.salvage
+        )
         print(
             json.dumps(
                 {
@@ -389,6 +399,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     "acquisition_was_complete": recovered.acquisition_was_complete,
                     "spool_removed": recovered.spool_removed,
                     "reused_existing_outputs": recovered.reused_existing_outputs,
+                    "skipped_chunks": list(recovered.skipped_chunks),
                 },
                 indent=2,
             )
