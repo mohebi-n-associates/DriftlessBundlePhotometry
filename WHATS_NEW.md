@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.9 - 2026-12-11
+
+### Fixed
+
+- **All three LEDs: a missed first trigger can no longer put one 470 nm frame in the
+  410 nm trace.** If camera 1 missed the first trigger of a run, its first frame (really
+  470 nm) was recorded straight away as a valid 410 nm sample. The restart that
+  followed on the next frame came one frame too late to cover it. DBF now holds a
+  camera's first frame until its second frame passes the timing checks whenever a
+  missed first trigger would change that camera's wavelength, so the run restarts with
+  the doubtful frame discarded. Recordings start one frame later. 410 + 470 nm alone
+  was already protected. Simulator-tested only.
+
 ## 0.4.8 - 2026-12-11
 
 ### Fixed

@@ -244,6 +244,13 @@ class RWDSegmentTracker:
     next ``frames_for_phase_proof`` frames removes host delivery jitter. Until one
     falls inside the limit, ``phase_pending`` is true and no frame of the run may be
     recorded; if none does, the run breaks as before.
+
+    Elsewhere a missed first trigger shows only on the camera's second frame (camera 1
+    with all three LEDs: its 1-2-1-2 slot spacing puts that frame off the predicted
+    grid). So a camera whose next slot is another wavelength also keeps
+    ``phase_pending`` true until its second frame has passed the continuity checks;
+    otherwise its first frame could be recorded under the wrong wavelength before the
+    break is seen.
     """
 
     def __init__(
@@ -284,7 +291,18 @@ class RWDSegmentTracker:
     def phase_pending(self) -> bool:
         """Whether a camera's first slot is still unproven; nothing may be recorded yet."""
 
-        return bool(self._pending_phase)
+        if self._pending_phase:
+            return True
+        return any(
+            track.count < 2 and self._next_slot_changes_wavelength(camera, track.first_slot)
+            for camera, track in self._tracks.items()
+        )
+
+    def _next_slot_changes_wavelength(self, camera: int, slot: int) -> bool:
+        plan = self._plan
+        return plan.wavelength_for_slot(slot) != plan.wavelength_for_slot(
+            plan.next_slot(camera, slot)
+        )
 
     def first_timestamp_ns(self, camera: int) -> int | None:
         track = self._tracks.get(camera)

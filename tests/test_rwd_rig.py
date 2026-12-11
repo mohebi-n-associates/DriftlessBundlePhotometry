@@ -696,6 +696,29 @@ def test_rwd_rig_accepts_a_late_first_delivery_at_120_hz_once_later_frames_prove
     assert frames[0].exposure.timestamp_s == 0.0
 
 
+@pytest.mark.parametrize("fps, exposure_us", [(20.0, 10000), (120.0, 5000)])
+def test_rwd_rig_never_records_a_three_led_first_frame_after_a_missed_first_trigger(
+    tmp_path: Path, fps: float, exposure_us: int
+) -> None:
+    # Camera 1 misses run 0's first (410 nm) trigger, so its first frame is really the
+    # 470 nm slot. Its next frame exposes that, but the first must not be recorded first.
+    bench = Bench(_config(tmp_path, requested_fps=fps, exposure_us=exposure_us))
+    bench.pending_setup = lambda cams: cams.missed.add(("1", 0, 0))
+
+    packets = bench.run(1.0)
+
+    restarts = [e for e in events_of(packets) if e.event == "rwd_sequencer_restart"]
+    assert restarts  # either the next-frame or the cross-camera check may see it first
+    delivered = {(item.camera, item.frame_id): item for item in bench.cameras.delivered_items}
+    frames = frames_of(packets)
+    assert frames
+    for frame in frames:
+        truth = delivered[(str(frame.exposure.camera_index), frame.frame_id)]
+        assert truth.run_index > 0  # nothing from the ambiguous run 0 was recorded
+        assert int(truth.led.wavelength_nm) == int(frame.exposure.wavelength_nm)
+    assert [f.exposure.wavelength_nm for f in frames[:3]] == [W410, W470, W560]
+
+
 def test_rwd_rig_rejects_a_missed_first_trigger_for_410_470_at_120_hz(tmp_path: Path) -> None:
     bench = Bench(_config(tmp_path, (W410, W470), requested_fps=120.0, exposure_us=5000))
     bench.pending_setup = lambda cams: cams.missed.add(("1", 0, 0))
