@@ -14,6 +14,8 @@ concurrency:
 env:
   PYTHONUTF8: "1"
   RELEASE_TAG: ${{ github.event.release.tag_name }}
+  # Build and freeze with the exact NWB stack the suite is verified with.
+  PIP_CONSTRAINT: ${{ github.workspace }}/constraints/nwb-stack.txt
 
 jobs:
   ci:
