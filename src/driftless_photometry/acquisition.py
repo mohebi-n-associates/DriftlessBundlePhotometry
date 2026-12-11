@@ -12,7 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-from driftless_photometry.config import ChannelConfig, SessionConfig, Wavelength
+from driftless_photometry.config import ChannelConfig, SessionConfig, Wavelength, profile_for
 from driftless_photometry.diagnostics import AcquisitionDiagnostics, FinalizationProgress
 from driftless_photometry.domain import (
     NOTE_MAX_CHARACTERS,
@@ -135,6 +135,34 @@ class LiveFrame:
     wavelength_nm: Wavelength
     timestamp_s: float
     image: np.ndarray
+
+
+def _exposure_problem(config: SessionConfig, exposure: ExposureRecord) -> str | None:
+    """Why an exposure record cannot be part of this session, or None.
+
+    The coordinator verifies a source's records rather than trusting them: a record
+    accepted here is written to the spool, and one with a disabled wavelength or a
+    non-finite time made the whole recording impossible to finalize or recover.
+    """
+
+    if not math.isfinite(exposure.timestamp_s):
+        return f"exposure {exposure.sequence} has a non-finite timestamp {exposure.timestamp_s}"
+    enabled = {channel.wavelength_nm for channel in config.enabled_channels}
+    if exposure.wavelength_nm not in enabled:
+        return (
+            f"exposure {exposure.sequence} is labelled {int(exposure.wavelength_nm)} nm, "
+            "which is not an enabled channel"
+        )
+    camera = profile_for(config.source).camera_for(exposure.wavelength_nm)
+    if exposure.camera_index != camera:
+        return (
+            f"exposure {exposure.sequence} at {int(exposure.wavelength_nm)} nm came from "
+            f"camera {exposure.camera_index}, but camera {camera} images that wavelength"
+        )
+    if exposure.wavelength_source == "phase_derived" and config.source.kind != "rwd":
+        # The phase-derived identity exception is scoped to the RWD system alone.
+        return f"exposure {exposure.sequence} has a phase-derived wavelength outside RWD"
+    return None
 
 
 def _start_packets(
@@ -260,6 +288,10 @@ def run_preview(
                 raise RuntimeError("preview controller ticks are not strictly increasing")
             if packet.image.dtype != np.uint16:
                 raise TypeError("preview camera frames must preserve uint16 values")
+            if exposure.wavelength_nm in expected_channels:
+                problem = _exposure_problem(config, exposure)
+                if problem is not None:
+                    raise RuntimeError(f"preview {problem}")
             if tuple(packet.image.shape) != (
                 config.camera.height_px,
                 config.camera.width_px,
@@ -485,6 +517,7 @@ class AcquisitionEngine:
         last_sequence = -1
         last_controller_tick = -1
         last_timestamp = -np.inf
+        last_frame_ids: dict[int, int] = {}
         first_transport_offset_s: float | None = None
         clock_residual_s = 0.0
         maximum_absolute_clock_residual_s = 0.0
@@ -640,6 +673,18 @@ class AcquisitionEngine:
                     self._transition(AcquisitionState.RECORDING, on_state)
                 sequence = packet.exposure.sequence
                 timestamp = packet.exposure.timestamp_s
+                problem = _exposure_problem(config, packet.exposure)
+                if problem is not None:
+                    raise AcquisitionFault(
+                        AcquisitionFaultCode.MALFORMED_CONTROLLER_STREAM, problem
+                    )
+                camera = packet.exposure.camera_index
+                if packet.frame_id <= last_frame_ids.get(camera, -1):
+                    raise AcquisitionFault(
+                        AcquisitionFaultCode.CLOCK_DISCONTINUITY,
+                        f"camera {camera} frame IDs are not strictly increasing",
+                    )
+                last_frame_ids[camera] = packet.frame_id
                 if sequence <= last_sequence:
                     raise AcquisitionFault(
                         AcquisitionFaultCode.CLOCK_DISCONTINUITY,
