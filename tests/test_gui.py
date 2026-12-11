@@ -237,7 +237,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.36"
+    assert __version__ == "0.4.37"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2678,3 +2678,16 @@ def test_error_hook_logs_slot_exceptions_and_tells_the_operator(
     assert "display went wrong" in window.statusBar().currentMessage()
     log = (settings_root() / "logs" / "dbf-errors.log").read_text(encoding="utf-8")
     assert "Unexpected error" in log and "display went wrong" in log
+
+
+@pytest.mark.parametrize("text", ["", "   ", "recordings"])
+def test_gui_refuses_a_blank_or_relative_output_folder(qtbot, tmp_path: Path, text: str) -> None:
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    window.output_edit.setText(text)
+
+    with pytest.raises(ValueError, match="output folder"):
+        window._build_config()
+
+    window.output_edit.setText(f"  {tmp_path}  ")
+    assert window._build_config().output_directory == tmp_path

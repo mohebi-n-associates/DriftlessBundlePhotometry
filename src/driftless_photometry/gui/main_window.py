@@ -3745,7 +3745,7 @@ class MainWindow(QMainWindow):
         return tuple(rois)
 
     def _build_config(self) -> SessionConfig:
-        output = Path(self.output_edit.text()).expanduser()
+        output = _output_root(self.output_edit.text())
         profile = self._active_profile
         checks, sliders, _group = self._channel_controls[profile.kind]
         scale = self._intensity_scale(profile)
@@ -5484,6 +5484,25 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         event.accept()
+
+
+def _output_root(text: str) -> Path:
+    """The operator's output root as a full path; refuse blank or relative entries.
+
+    A blank field meant ``.`` and a relative one was resolved against wherever DBF was
+    started (for the installed app, possibly its install folder), so recordings could
+    land somewhere unexpected.
+    """
+
+    cleaned = text.strip()
+    if not cleaned:
+        raise ValueError("Choose an output folder for the recordings (Browse…)")
+    output = Path(cleaned).expanduser()
+    if not output.is_absolute():
+        raise ValueError(
+            f"The output folder must be a full path, such as D:\\Data\\Photometry, not {cleaned!r}"
+        )
+    return output
 
 
 def _ttl_line_combo() -> QComboBox:

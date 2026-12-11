@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.37 - 2026-12-11
+
+### Fixed
+
+- **A blank or partial output folder is no longer accepted.** If the **Output root**
+  field was empty, recordings went to whatever folder DBF had been started from (for
+  the installed app, possibly its program folder), and a name like `recordings`
+  without a drive or full path was placed there too. DBF now asks for a full path, such
+  as `D:\Data\Photometry`, before previewing or recording. Spaces around the path are
+  ignored.
+
 ## 0.4.36 - 2026-12-11
 
 ### Fixed
