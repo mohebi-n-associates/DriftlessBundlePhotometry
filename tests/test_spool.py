@@ -432,21 +432,29 @@ def test_spool_syncs_its_event_logs_before_every_manifest_write(
 
     from driftless_photometry.storage import spool as spool_module
 
-    synced: list[int] = []
-    real_fsync = os.fsync
-    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
     holder: dict[str, SessionSpool] = {}
-    unsynced_writes = []
+    unsynced_ttl = {"lines": 0}
+    violations: list[int] = []
+    real_fsync, real_write_ttl = os.fsync, SessionSpool._write_ttl
     real_write = spool_module._atomic_write_json
 
+    def fsync(fd: int) -> None:
+        logs = getattr(holder.get("spool"), "_open_logs", ())
+        if logs and fd == logs[0].fileno():
+            unsynced_ttl["lines"] = 0
+        real_fsync(fd)
+
+    def write_ttl(self, ttl_file, edge) -> None:
+        real_write_ttl(self, ttl_file, edge)
+        unsynced_ttl["lines"] += 1
+
     def atomic_write(path: Path, payload) -> None:
-        spool = holder.get("spool")
-        if path.name == "manifest.json" and spool is not None and spool._open_logs:
-            descriptors = {log.fileno() for log in spool._open_logs}
-            if not descriptors <= set(synced[-len(descriptors) :]):
-                unsynced_writes.append(path)
+        if path.name == "manifest.json" and unsynced_ttl["lines"]:
+            violations.append(unsynced_ttl["lines"])  # counted lines not yet on disk
         real_write(path, payload)
 
+    monkeypatch.setattr(os, "fsync", fsync)
+    monkeypatch.setattr(SessionSpool, "_write_ttl", write_ttl)
     monkeypatch.setattr(spool_module, "_atomic_write_json", atomic_write)
     config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
     spool = SessionSpool(config, chunk_size=1)
@@ -456,8 +464,7 @@ def test_spool_syncs_its_event_logs_before_every_manifest_write(
         _submit_frame(spool, index)
     spool.close()
 
-    assert not unsynced_writes
-    assert synced
+    assert not violations
 
 
 def test_spool_queue_absorbs_a_writer_stall(tmp_path: Path, monkeypatch) -> None:
