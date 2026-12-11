@@ -273,8 +273,38 @@ def test_ttl_clock_releases_after_its_settle_time_or_at_the_end() -> None:
     unanchored = RWDTTLClock(exposure_s=0.01)
     unanchored.add_edge(_edge(100), 10.05)
     assert unanchored.release(10.1, final=False) == ()
-    with pytest.raises(ValueError, match="no camera frame can anchor them"):
+    with pytest.raises(
+        ValueError, match="1 TTL edge\\(s\\) arrived but no camera frame can anchor them"
+    ):
         unanchored.release(10.1, final=True)
+
+
+def test_ttl_clock_anchors_edges_far_from_any_frame_on_the_nearest_frames() -> None:
+    # Edges in the middle of a long dark window: no frame within the 2 s window.
+    clock = RWDTTLClock(exposure_s=0.01, settle_edges=2)
+    host_minus_board_s = 50.0
+    for slot in range(20):  # lit 0-1 s
+        clock.observe_frame(1000.0 + slot * 0.05 + host_minus_board_s + 0.012, slot * 0.05)
+    clock.add_edge(_edge(1_005_000), 1005.0 + host_minus_board_s + 0.002)
+    clock.add_edge(_edge(1_005_100), 1005.1 + host_minus_board_s + 0.002)
+    # Waits: a frame after the edges may still come and none so far is after them.
+    assert clock.release(1056.0) == ()
+    for slot in range(180, 200):  # relit 9-10 s
+        clock.observe_frame(1000.0 + slot * 0.05 + host_minus_board_s + 0.012, slot * 0.05)
+
+    released = clock.release(1060.0)
+
+    assert [edge.session_s for edge in released] == pytest.approx([5.0, 5.1], abs=0.005)
+    assert clock.anchor_distance_s == pytest.approx(3.91, abs=0.01)
+
+
+def test_ttl_clock_places_dark_edges_at_the_end_of_a_recording() -> None:
+    clock = RWDTTLClock(exposure_s=0.01)
+    clock.observe_frame(10.012, 0.0)
+    clock.add_edge(_edge(4_000), 14.002)  # board ms; host 10 s ahead of the board
+    assert clock.release(15.0) == ()
+    released = clock.release(15.0, final=True)
+    assert [edge.session_s for edge in released] == pytest.approx([4.0], abs=0.005)
 
 
 def test_ttl_clock_unwraps_board_ticks_and_rejects_backwards_ticks() -> None:

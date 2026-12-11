@@ -458,6 +458,13 @@ class RWDTTLClock:
 
     Edges are held until ``settle_edges`` have arrived or ``settle_s`` has passed since
     the first, then the offset is frozen so intervals between edges stay exact.
+
+    Frames within ``window_s`` of an edge are preferred. When none is (edges while the
+    LEDs are dark in sequential excitation), the clock waits for a frame after the last
+    edge, or the end of the recording, and then uses the nearest frames at any distance.
+    Board-to-host clock drift then adds to the offset's error in proportion to that
+    distance, which ``anchor_distance_s`` reports. Edges are never dropped for lack of a
+    nearby frame; only a recording with no frame at all leaves them unplaced.
     """
 
     def __init__(
@@ -475,6 +482,8 @@ class RWDTTLClock:
         self.offset_s: float | None = None
         """Board time of session zero, in seconds, once frozen."""
         self.edges_used = 0
+        self.anchor_distance_s = 0.0
+        """Host-time distance between the edge and frame that set the offset."""
         self._unwrapper = TickUnwrapper(32)
         self._frames: list[tuple[float, float]] = []
         self._pending: list[_PendingEdge] = []
@@ -509,11 +518,22 @@ class RWDTTLClock:
             )
             if not (settled or final):
                 return ()
-            offset = self._estimate_offset()
-            if offset is None:
-                if not final:
+            estimate = self._estimate_offset(self.window_s)
+            if estimate is None:
+                # No frame near any edge. A frame after the last edge means none nearer
+                # can still come, so use the nearest frames at any distance.
+                last_frame_s = self._frames[-1][0] if self._frames else None
+                if not final and (last_frame_s is None or last_frame_s < self._pending[-1].host_s):
                     return ()
-                raise ValueError("TTL edges arrived but no camera frame can anchor them")
+                estimate = self._estimate_offset(math.inf)
+                if estimate is None:
+                    if not final:
+                        return ()
+                    raise ValueError(
+                        f"{len(self._pending)} TTL edge(s) arrived but no camera frame can "
+                        "anchor them"
+                    )
+            offset, self.anchor_distance_s = estimate
             self.offset_s = offset
             self.edges_used = len(self._pending)
             self._frames.clear()
@@ -524,19 +544,32 @@ class RWDTTLClock:
         self._pending.clear()
         return released
 
-    def _estimate_offset(self) -> float | None:
+    def _estimate_offset(self, window_s: float) -> tuple[float, float] | None:
+        """The offset and the edge-to-frame distance it rests on, or None.
+
+        Within ``window_s`` every edge with nearby frames votes; with an unbounded window
+        each edge uses only its nearest frames, so the distance stays as small as the
+        recording allows.
+        """
+
         best: float | None = None
+        distance_s = 0.0
         for item in self._pending:
             nearby = [
-                offset
+                (abs(host_s - item.host_s), offset)
                 for host_s, offset in self._frames
-                if abs(host_s - item.host_s) <= self.window_s
+                if abs(host_s - item.host_s) <= window_s
             ]
             if not nearby:
                 continue
-            candidate = min(nearby) - (item.host_s - item.tick_us / 1e6)
-            best = candidate if best is None else max(best, candidate)
-        return None if best is None else best - self.exposure_s
+            if math.isinf(window_s):
+                closest = min(gap for gap, _offset in nearby)
+                nearby = [pair for pair in nearby if pair[0] <= closest + 1.0]
+            candidate = min(offset for _gap, offset in nearby) - (item.host_s - item.tick_us / 1e6)
+            if best is None or candidate > best:
+                best = candidate
+                distance_s = min(gap for gap, _offset in nearby)
+        return None if best is None else (best - self.exposure_s, distance_s)
 
 
 class RWDBrightnessCheck:

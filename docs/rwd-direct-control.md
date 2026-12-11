@@ -277,7 +277,13 @@ offset from the earliest frame and edge arrivals near each edge. It holds edges 
 edges stay exact. The offset's error is the difference between the camera readout
 floor and the serial delivery floor: about 2 ms in simulation, and not yet measured
 on hardware. Lowering the FTDI port's latency timer (Device Manager, port settings,
-16 ms by default) should tighten it. Edges on lines with no configured input are
+16 ms by default) should tighten it. Frames within 2 s of an edge are preferred.
+When no edge has one (the first edges fall in a long dark window of sequential
+excitation), DBF waits for a frame after the last edge, or for the end of the
+recording, and anchors on the nearest frames at any distance. Board-to-host clock
+drift then adds to the offset error in proportion to that distance, and the
+`rwd_ttl_clock_aligned` event says how far away the frames were. Before 0.4.10 such
+edges were dropped. Edges on lines with no configured input are
 counted in a `rwd_ttl_edges_not_configured` event. A malformed controller frame
 records an invalid span, because it may have been a lost edge.
 

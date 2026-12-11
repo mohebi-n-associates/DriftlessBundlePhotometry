@@ -8,6 +8,20 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.10 - 2026-12-11
+
+### Fixed
+
+- **TTL inputs during long dark windows are no longer lost.** With sequential
+  excitation (LEDs on, then dark for a while), TTL edges in the middle of a dark
+  window, more than 2 s from any camera frame, could not be placed on the recording's
+  clock. They were dropped, leaving only an "edges arrived but no camera frame can
+  anchor them" event. DBF now places them using the nearest frames, however far away,
+  and the `rwd_ttl_clock_aligned` event notes the distance, because clock drift between
+  the board and the PC adds a little uncertainty over long gaps. If a recording has no
+  camera frame at all, the event now says how many edges could not be placed.
+  Simulator-tested only.
+
 ## 0.4.9 - 2026-12-11
 
 ### Fixed
