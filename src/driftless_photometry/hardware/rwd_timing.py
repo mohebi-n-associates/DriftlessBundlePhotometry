@@ -147,8 +147,8 @@ class RWDExcitationPlan:
     def dark_commands(self) -> tuple[RWDCommand, ...]:
         """The same timing with every LED disabled at 0 %, for waiting on a TTL start.
 
-        With the sequencer running this way the board reports TTL inputs, and it stays
-        silent when the sequencer is off (bench, 2026-10-20).
+        With the sequencer running this way the board reports TTL inputs reliably; with
+        it stopped, edges were seen only sometimes (bench, 2026-10-20).
         """
 
         commands: list[RWDCommand] = []

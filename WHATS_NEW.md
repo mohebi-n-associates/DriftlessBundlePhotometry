@@ -8,6 +8,26 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.49 - 2026-12-11
+
+### Changed
+
+- **RWD documentation corrected.** The RWD design record and rig-validation guide
+  disagreed with themselves and with the code:
+  - The record said DBF did not yet drive RWD hardware, and that nothing had run on
+    hardware.
+  - Restart history: the guides said no restart had happened on the bench, though a
+    bench run logged 103.
+  - The trigger-period tolerance was given as 0.2 % in one place; the code uses
+    0.02 %.
+  - Output start order: the record had the TTL outputs starting before the LED
+    sequence, but they start right after it.
+
+  These are now consistent. Three code comments were updated the same way: LED power
+  changes no longer restart the sequence, the controller codec is partly
+  bench-confirmed, and TTL edges are only sometimes reported while the sequence is
+  stopped.
+
 ## 0.4.48 - 2026-12-11
 
 ### Changed

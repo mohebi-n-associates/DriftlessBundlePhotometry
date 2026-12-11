@@ -241,9 +241,10 @@ class RWDRig:
     def request_led_power(self, wavelength: Wavelength, percent: float) -> None:
         """Ask the running session to change one enabled LED's power (thread-safe).
 
-        For preview and live view, while the operator sets LED powers. The session stops
-        the sequencer, sends the new settings, and starts a new run, as at the start of
-        a session; the gap between runs is marked invalid. Recordings keep one power.
+        For preview and live view, while the operator sets LED powers; recordings keep
+        one power. The new power is sent as a single LED value command on the device
+        thread, with no sequencer stop or restart (bench-checked 2026-10-26), and each
+        exposure records the power commanded for it.
         """
 
         if not 0 <= percent <= 100:

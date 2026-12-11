@@ -2,8 +2,8 @@
 
 The layout was recovered by interoperability analysis of RWD OFRS 2.0.0.38566
 (``Common.SerialPort.RwdProtocol`` and ``OFRS.Core.FunctionModel.SerialPort``). See
-``docs/rwd-direct-control.md`` for provenance and for which fields are still
-unconfirmed; nothing here has been validated against physical hardware.
+``docs/rwd-direct-control.md`` for provenance and for which fields are bench-confirmed
+on an R821 (firmware 2.0.0) and which are still unconfirmed.
 
 Wire format over the controller's FTDI virtual COM port (115200 baud, 8N1)::
 
