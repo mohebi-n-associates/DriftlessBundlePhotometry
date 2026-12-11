@@ -131,6 +131,30 @@ def test_gui_close_requests_safe_stop_and_waits_for_worker(
     window._close_pending = False
 
 
+def test_gui_failure_while_closing_cancels_the_close_and_is_shown(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    shown: list[str] = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()) or 0)
+    monkeypatch.setattr(
+        QMessageBox, "critical", staticmethod(lambda _parent, title, _text: shown.append(title))
+    )
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+
+    window._close_pending = True  # the operator closed the window during a recording
+    window._on_failed("Traceback (most recent call last):\nOSError: [Errno 28] disk full")
+
+    assert shown == ["OSError: [Errno 28] disk full"]
+    assert window._close_pending is False  # the window stays open to be read
+    assert "close the window again" in window.statusBar().currentMessage()
+
+    window._close_pending = True
+    window._on_device_check_failed("Traceback\nRuntimeError: port busy")
+    assert shown[-1] == "Device check failed"
+    assert window._close_pending is False
+
+
 def test_gui_presents_structured_finalization_progress(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path)
     qtbot.addWidget(window)
@@ -176,7 +200,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.13"
+    assert __version__ == "0.4.14"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"

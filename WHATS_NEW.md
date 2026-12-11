@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.14 - 2026-12-11
+
+### Fixed
+
+- **A failure while the window is closing is no longer hidden.** Closing DBF during a
+  recording stops and saves it first. If saving then failed (a full disk, for
+  example), DBF closed anyway without showing the error, so it looked as if the
+  recording had been saved. The error was only in `logs/dbf-errors.log`. Now the window
+  stays open, the error appears with the location of the recovery copy, and the status
+  bar says to close the window again to exit. The same applies to a failed preview,
+  live view, device check, LED power measurement, or TTL output test during closing.
+
 ## 0.4.13 - 2026-12-11
 
 ### Fixed

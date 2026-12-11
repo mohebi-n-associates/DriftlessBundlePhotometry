@@ -1210,8 +1210,7 @@ class MainWindow(QMainWindow):
         for label in self.device_labels.values():
             label.setText(label.text().split(":")[0] + ": check failed")
             self._set_device_state(label, "failed")
-        if not self._close_pending:
-            QMessageBox.critical(self, "Device check failed", traceback_text)
+        self._show_failure("Device check failed", traceback_text)
 
     def _on_device_thread_finished(self) -> None:
         self._device_thread = None
@@ -1418,8 +1417,7 @@ class MainWindow(QMainWindow):
         self._log_failure("Power measurement failed", traceback_text)
         self._warmup.leds_off()
         self.power_label.setText("Measurement failed")
-        if not self._close_pending:
-            QMessageBox.critical(self, "Power measurement failed", traceback_text)
+        self._show_failure("Power measurement failed", traceback_text)
 
     def _on_output_tested(self, summary: str) -> None:
         self.last_output_test = summary
@@ -1429,8 +1427,7 @@ class MainWindow(QMainWindow):
         self._log_failure("TTL output test failed", traceback_text)
         self.last_output_test = None
         self.statusBar().showMessage("TTL output test failed")
-        if not self._close_pending:
-            QMessageBox.critical(self, "TTL output test failed", traceback_text)
+        self._show_failure("TTL output test failed", traceback_text)
 
     def fire_output(self, port: int) -> None:
         """Start a manual output program in the running recording."""
@@ -4138,8 +4135,7 @@ class MainWindow(QMainWindow):
         self.live_status.setText("Live view failed")
         self._set_system_status("ERROR", "error")
         self.statusBar().showMessage("Live view failed; nothing was recorded")
-        if not self._close_pending:
-            QMessageBox.critical(self, "Live view failed", traceback_text)
+        self._show_failure("Live view failed", traceback_text)
 
     def stop_recording(self) -> None:
         if self._device_worker is not None:
@@ -5044,8 +5040,7 @@ class MainWindow(QMainWindow):
         )
         self._set_system_status("PREVIEW FAILED", "error")
         self.statusBar().showMessage("Preview failed; no recording files were created")
-        if not self._close_pending:
-            QMessageBox.critical(self, "Preview failed", traceback_text)
+        self._show_failure("Preview failed", traceback_text)
 
     def _on_state(self, state: str) -> None:
         config = self._active_config
@@ -5134,16 +5129,16 @@ class MainWindow(QMainWindow):
         )
         self._set_system_status("ERROR", "error")
         self.statusBar().showMessage(recovery)
-        if not self._close_pending:
-            message = QMessageBox(self)
-            message.setIcon(QMessageBox.Icon.Critical)
-            message.setWindowTitle("Acquisition failed")
-            message.setText(traceback_text.strip().splitlines()[-1])
-            message.setInformativeText(
-                recovery + "\nUse Configuration → Recover an interrupted recording to inspect it."
-            )
-            message.setDetailedText(traceback_text)
-            message.exec()
+        self._cancel_close_for_failure()
+        message = QMessageBox(self)
+        message.setIcon(QMessageBox.Icon.Critical)
+        message.setWindowTitle("Acquisition failed")
+        message.setText(traceback_text.strip().splitlines()[-1])
+        message.setInformativeText(
+            recovery + "\nUse Configuration → Recover an interrupted recording to inspect it."
+        )
+        message.setDetailedText(traceback_text)
+        message.exec()
 
     def _on_thread_finished(self) -> None:
         if self._stop_overdue_timer.isActive() or self._stop_watchdog.armed:
@@ -5164,6 +5159,25 @@ class MainWindow(QMainWindow):
         if self._close_pending:
             self._close_pending = False
             QTimer.singleShot(0, self.close)
+
+    def _cancel_close_for_failure(self) -> None:
+        """Keep the window open when something fails while it is closing.
+
+        Closing waits for workers to finish; if one fails instead, the operator must see
+        why (a recording's failure names its recovery spool). Closing on regardless left
+        the error only in the log and the operator believing the data were saved.
+        """
+
+        if self._close_pending:
+            self._close_pending = False
+            self.statusBar().showMessage(
+                "Closing was cancelled so that this failure can be read; close the window "
+                "again to exit"
+            )
+
+    def _show_failure(self, title: str, traceback_text: str) -> None:
+        self._cancel_close_for_failure()
+        QMessageBox.critical(self, title, traceback_text)
 
     def _log_failure(self, title: str, traceback_text: str) -> None:
         """Append a failure to ``logs/dbf-errors.log`` in the settings folder."""
