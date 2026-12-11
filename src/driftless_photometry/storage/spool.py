@@ -202,6 +202,8 @@ class SessionSpool:
             self.path / "runtime_provenance.json",
             self._runtime_provenance.to_document(),
         )
+        # The event logs open on the writer thread; every manifest write syncs them first.
+        self._open_logs: tuple[IO[str], ...] = ()
         self._write_manifest()
         self._thread = threading.Thread(
             target=self._worker,
@@ -397,6 +399,7 @@ class SessionSpool:
                 system_path.open("a", encoding="utf-8") as system_file,
                 mark_path.open("a", encoding="utf-8") as mark_file,
             ):
+                self._open_logs = (ttl_file, invalid_file, system_file, mark_file)
                 while True:
                     work = self._queue.get()
                     if isinstance(work, _FrameWork):
@@ -424,21 +427,15 @@ class SessionSpool:
                     else:
                         if frame_buffer:
                             self._commit_timed_chunk(frame_buffer)
-                        ttl_file.flush()
-                        os.fsync(ttl_file.fileno())
-                        invalid_file.flush()
-                        os.fsync(invalid_file.fileno())
-                        system_file.flush()
-                        os.fsync(system_file.fileno())
-                        mark_file.flush()
-                        os.fsync(mark_file.fileno())
                         self._manifest["complete"] = work.complete
-                        self._write_manifest()
+                        self._write_manifest()  # syncs every log first
                         self._queue.task_done()
                         return
                     self._queue.task_done()
         except BaseException as error:
             self._error = error
+        finally:
+            self._open_logs = ()
 
     def _write_ttl(self, ttl_file: IO[str], edge: TTLEdge) -> None:
         ttl_file.write(json.dumps(asdict(edge), separators=(",", ":")) + "\n")
@@ -596,6 +593,12 @@ class SessionSpool:
         self._write_manifest()
 
     def _write_manifest(self) -> None:
+        # The manifest counts log lines, so the lines must be on disk before it is: after
+        # a power loss a log shorter than its fsynced count made the whole spool fail to
+        # load. Lines written after this sync are simply extra, which loading accepts.
+        for log in self._open_logs:
+            log.flush()
+            os.fsync(log.fileno())
         _atomic_write_json(self.path / "manifest.json", self._manifest)
 
 
@@ -853,27 +856,50 @@ def load_session_spool(path: Path) -> LoadedSpool:
     elif len(data.frame_ids) != manifest["frame_count"]:
         raise SpoolError("manifest frame count does not match committed chunks")
     # A complete spool must match its manifest exactly. An interrupted one may hold
-    # log lines written after the last manifest update, but never fewer.
-    for observed, expected, what in (
-        (len(data.ttl_edges), int(manifest["ttl_edge_count"]), "TTL count does not match edge log"),
+    # log lines written after the last manifest update; fewer means lines were lost.
+    shortfalls: list[str] = []
+    for observed, expected, what, name in (
+        (
+            len(data.ttl_edges),
+            int(manifest["ttl_edge_count"]),
+            "TTL count does not match edge log",
+            "TTL edges",
+        ),
         (
             explicit_invalid_count,
             int(manifest.get("invalid_time_count", 0)),
             "invalid-time count does not match interval log",
+            "invalid intervals",
         ),
         (
             len(data.system_events),
             int(manifest.get("system_event_count", 0)),
             "system-event count does not match event log",
+            "system events",
         ),
         (
             len(data.event_marks),
             int(manifest.get("event_mark_count", 0)),
             "event-mark count does not match mark log",
+            "event marks",
         ),
     ):
-        if observed < expected or (complete and observed != expected):
+        if complete and observed != expected:
             raise SpoolError(f"manifest {what}")
+        if observed < expected:
+            # Only an interrupted spool gets here: lines the manifest counted were lost
+            # with the crash (spools before 0.4.12 synced their logs only at stop). Keep
+            # every frame recoverable and say what is missing rather than refuse it.
+            shortfalls.append(f"{expected - observed} of {expected} {name}")
+    if shortfalls:
+        data.system_events.append(
+            SystemEvent(
+                data.frame_timestamps_s[-1] if data.frame_timestamps_s else 0.0,
+                "spool_log_shortfall",
+                "the interrupted recording lost log lines its manifest had counted: "
+                + "; ".join(shortfalls),
+            )
+        )
     return LoadedSpool(
         path=path,
         config=config,
