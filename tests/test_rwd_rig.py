@@ -227,6 +227,27 @@ def test_rwd_rig_retries_a_restart_whose_first_trigger_was_missed(tmp_path: Path
     assert interval.stop_time_s == pytest.approx(after[0].timestamp_s)
 
 
+def test_a_late_first_delivery_in_run_0_does_not_reject_every_later_restart(
+    tmp_path: Path,
+) -> None:
+    bench = Bench(_config(tmp_path, requested_fps=20.0, exposure_us=10000))
+
+    def setup(cams):
+        cams.late[("1", 0, 0)] = 0.030  # the delay baseline comes from a late delivery
+        cams.missed.add(("1", 0, 9))  # forces one restart later
+
+    bench.pending_setup = setup
+
+    packets = bench.run(2.0)  # before 0.4.22: CAMERA_DISCONNECT after 3 restarts
+
+    restarts = [e for e in events_of(packets) if e.event == "rwd_sequencer_restart"]
+    assert len(restarts) == 1
+    assert len(frames_of(packets)) > 30
+    remeasured = [e for e in events_of(packets) if e.event == "rwd_start_delay_measured"]
+    assert len(remeasured) == 2 and "delivered late" in remeasured[1].detail
+    bench.assert_all_off()
+
+
 def test_initial_frame_loss_is_restarted_before_any_false_identity(tmp_path: Path):
     bench = Bench(_config(tmp_path, (W410, W470)))
     bench.pending_setup = lambda cams: cams.lost.add(("1", 0, 0))
