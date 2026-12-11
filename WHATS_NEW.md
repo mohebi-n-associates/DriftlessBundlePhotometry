@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.46 - 2026-12-11
+
+### Fixed
+
+- **Development: fewer false test failures on slow build machines.** Tests that wait
+  for a background recording or device check gave up after 5–15 s, which a busy shared
+  CI runner sometimes exceeded (0.4.17's Windows run failed this way). They now allow
+  up to 60 s and still finish as soon as the work is done. A speed check on trace
+  smoothing allows 0.5 s instead of 0.1 s; it still catches the slow method it guards
+  against. No change to the application.
+
 ## 0.4.45 - 2026-12-11
 
 ### Fixed

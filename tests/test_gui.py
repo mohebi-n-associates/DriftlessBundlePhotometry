@@ -27,6 +27,10 @@ from driftless_photometry.gui.main_window import MainWindow
 from driftless_photometry.hardware.rwd_controller_protocol import RWDLed
 from driftless_photometry.settings import load_default_settings, save_default_settings
 
+WAIT_MS = 60_000
+"""Upper bound for waits on worker threads; shared CI runners can be very slow, and a
+passing wait returns as soon as its condition holds (0.4.17's CI failed at 15 s)."""
+
 
 def run_preview_until_checked(window, qtbot, *, timeout: int = 15_000) -> None:
     """Start the open-ended preview, let every wavelength show twice, then stop it."""
@@ -54,14 +58,14 @@ def test_gui_runs_simulator_without_blocking_and_writes_nwb(qtbot, tmp_path: Pat
     assert window.preview_button.isEnabled()
     qtbot.mouseClick(window.preview_button, Qt.MouseButton.LeftButton)
     assert not window.preview_button.isEnabled() and window.stop_button.isEnabled()
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 8, timeout=5_000)
+    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 8, timeout=WAIT_MS)
     qtbot.mouseClick(window.stop_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(
         lambda: (
             (window.last_preview is not None or window.last_error is not None)
             and window._thread is None
         ),
-        timeout=5_000,
+        timeout=WAIT_MS,
     )
     assert window.preview_button.isEnabled()
     assert window.last_error is None
@@ -75,7 +79,7 @@ def test_gui_runs_simulator_without_blocking_and_writes_nwb(qtbot, tmp_path: Pat
             (window.last_result is not None or window.last_error is not None)
             and window._thread is None
         ),
-        timeout=15_000,
+        timeout=WAIT_MS,
     )
     assert window.last_error is None
     assert window.last_result is not None
@@ -237,7 +241,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.45"
+    assert __version__ == "0.4.46"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -343,7 +347,7 @@ def test_gui_edits_tests_and_fires_ttl_output_programs(qtbot, tmp_path: Path, mo
     assert not window.output_fire_buttons[2].isEnabled()
 
     window.start_output_test(2)
-    qtbot.waitUntil(lambda: window._device_thread is None, timeout=5_000)
+    qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
     assert tested == [(2, (program,))]
     assert window.last_output_test == "Output 2 drove pulses"
 
@@ -851,10 +855,10 @@ def test_gui_live_view_streams_both_cameras_and_stops_the_hardware(qtbot, tmp_pa
     assert window.live_button.isEnabled()
     assert window.live_button.text() == "Stop live view"
     assert window.stop_button.isEnabled() and not window.preview_button.isEnabled()
-    qtbot.waitUntil(lambda: {1, 2} <= set(window._last_camera_images), timeout=15_000)
+    qtbot.waitUntil(lambda: {1, 2} <= set(window._last_camera_images), timeout=WAIT_MS)
     assert benches[-1].board.state.light_on
     qtbot.mouseClick(window.live_button, Qt.MouseButton.LeftButton)  # stops it
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
 
     assert window.last_error is None, window.last_error
     benches[-1].assert_all_off()
@@ -924,23 +928,23 @@ def test_gui_live_view_applies_gain_live_and_restarts_for_timing(qtbot, tmp_path
     window.show()
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
     window.start_live_view()
-    qtbot.waitUntil(lambda: bool(window._last_camera_images), timeout=15_000)
+    qtbot.waitUntil(lambda: bool(window._last_camera_images), timeout=WAIT_MS)
     assert window.camera_settings_group.isEnabled()
 
     window.gain_spin.setValue(20.0)
     qtbot.waitUntil(
         lambda: benches[-1].cameras is not None and benches[-1].cameras.gain_db == 20.0,
-        timeout=15_000,
+        timeout=WAIT_MS,
     )
     assert len(benches) == 1
 
     window.fps_spin.setValue(25)
-    qtbot.waitUntil(lambda: len(benches) == 2 and window._thread is not None, timeout=15_000)
+    qtbot.waitUntil(lambda: len(benches) == 2 and window._thread is not None, timeout=WAIT_MS)
     benches[0].assert_all_off()
-    qtbot.waitUntil(lambda: bool(benches[1].board.runs), timeout=15_000)
+    qtbot.waitUntil(lambda: bool(benches[1].board.runs), timeout=WAIT_MS)
     assert benches[1].board.runs[0].frame_rate_hz == 25
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     benches[1].assert_all_off()
     assert window.last_error is None, window.last_error
 
@@ -966,7 +970,7 @@ def test_gui_device_check_shows_each_device(qtbot, tmp_path: Path) -> None:
     assert calls == []  # tests never auto-check real hardware
 
     window.start_device_check()
-    qtbot.waitUntil(lambda: window._device_thread is None, timeout=10_000)
+    qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
 
     assert len(calls) == 1
     assert window.device_labels["controller"].text().startswith("✓ Controller: R821 on COM3")
@@ -990,10 +994,10 @@ def test_gui_checks_devices_automatically_in_the_application(qtbot, tmp_path: Pa
     )
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    qtbot.waitUntil(lambda: len(calls) == 1 and window._device_thread is None, timeout=10_000)
+    qtbot.waitUntil(lambda: len(calls) == 1 and window._device_thread is None, timeout=WAIT_MS)
     window.source_combo.setCurrentIndex(window.source_combo.findData("custom"))
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    qtbot.waitUntil(lambda: len(calls) == 2 and window._device_thread is None, timeout=10_000)
+    qtbot.waitUntil(lambda: len(calls) == 2 and window._device_thread is None, timeout=WAIT_MS)
 
 
 def test_gui_roi_diameters_can_be_typed_per_camera(qtbot, tmp_path: Path) -> None:
@@ -1053,7 +1057,7 @@ def test_gui_live_view_warms_up_the_leds_before_recording(
     assert "have been on for 0:00" in asked[-1]
 
     window.start_live_view()
-    qtbot.waitUntil(lambda: window._warmup.leds_are_on, timeout=15_000)
+    qtbot.waitUntil(lambda: window._warmup.leds_are_on, timeout=WAIT_MS)
     clock[0] += 120
     window._update_warmup_label()
     assert "Warming up: 2:00 of 5:00" in window.warmup_label.text()
@@ -1061,7 +1065,7 @@ def test_gui_live_view_warms_up_the_leds_before_recording(
     window._update_warmup_label()
     assert window.warmup_label.text().startswith("✓ LEDs warmed up")
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     assert not window._warmup.leds_are_on
 
     clock[0] += 60  # a preview's worth of gap keeps the warm-up
@@ -1077,10 +1081,10 @@ def test_gui_simulator_runs_do_not_count_as_led_warm_up(qtbot, tmp_path: Path) -
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
     window.start_live_view()
-    qtbot.waitUntil(lambda: bool(window._last_camera_images), timeout=15_000)
+    qtbot.waitUntil(lambda: bool(window._last_camera_images), timeout=WAIT_MS)
     assert not window._warmup.leds_are_on
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
 
 
 def test_gui_start_and_stop_options_round_trip_without_a_new_preview(qtbot, tmp_path: Path) -> None:
@@ -1138,9 +1142,11 @@ def test_gui_cancels_a_recording_still_waiting_to_start(qtbot, tmp_path: Path) -
     assert window.start_button.isEnabled()
 
     window.start_recording()
-    qtbot.waitUntil(lambda: "Waiting for a 60 s delay" in window.live_status.text(), timeout=5_000)
+    qtbot.waitUntil(
+        lambda: "Waiting for a 60 s delay" in window.live_status.text(), timeout=WAIT_MS
+    )
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
 
     assert window.last_error is None
     assert window.last_result is None
@@ -1168,7 +1174,7 @@ def test_gui_records_markers_and_named_ttl_events_and_draws_them(qtbot, tmp_path
     run_preview_until_checked(window, qtbot)
 
     window.start_recording()
-    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=10_000)
+    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=WAIT_MS)
     assert window.marker_buttons["1"].isEnabled()
     window.mark_event("1", "key")
     qtbot.mouseClick(window.marker_buttons["1"], Qt.MouseButton.LeftButton)
@@ -1394,7 +1400,7 @@ def test_gui_measures_led_power_after_asking(qtbot, tmp_path: Path, monkeypatch)
     window.start_power_measurement()  # "No"
     assert window._device_thread is None and not events
     window.start_power_measurement()
-    qtbot.waitUntil(lambda: window._device_thread is None, timeout=5_000)
+    qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
 
     assert events == [[410, 470, 560], "closed"]
     assert "470 nm at 5 %: 0.123 mW" in window.power_label.text()
@@ -1437,7 +1443,7 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
     slider = window.channel_voltages[Wavelength.GREEN_470]
 
     window.start_preview()
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 10, timeout=15_000)
+    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 10, timeout=WAIT_MS)
     assert window._thread is not None  # still running: no fixed length
     assert slider.isEnabled() and not window.channel_checks[Wavelength.GREEN_470].isEnabled()
     slider.setValue(200)  # 20 %
@@ -1448,10 +1454,10 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
     window._send_led_powers()
     qtbot.waitUntil(
         lambda: any(run.led_value[RWDLed.LED_470] == 2000 for run in benches[-1].board.runs),
-        timeout=10_000,
+        timeout=WAIT_MS,
     )
     seen = sum(window._camera_frame_counts.values())
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=15_000)
+    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=WAIT_MS)
     # Dragging follows the slider live (throttled) and sends once more on release; the
     # board keeps one LED cycle, so nothing restarts.
     runs = len(benches[-1].board.runs)
@@ -1461,13 +1467,13 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
     assert window._power_timer.isActive()
     slider.setSliderDown(False)  # released: sent at once
     qtbot.waitUntil(
-        lambda: benches[-1].board.state.led_value[RWDLed.LED_470] == 3000, timeout=10_000
+        lambda: benches[-1].board.state.led_value[RWDLed.LED_470] == 3000, timeout=WAIT_MS
     )
     assert len(benches[-1].board.runs) == runs
     seen = sum(window._camera_frame_counts.values())
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=15_000)
+    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=WAIT_MS)
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
 
     assert window.last_error is None, window.last_error
     assert dict(window.last_preview.final_power_percent)[Wavelength.GREEN_470] == 30.0
@@ -1580,7 +1586,7 @@ def test_gui_live_view_draws_traces_and_roi_readouts(qtbot, tmp_path: Path) -> N
     window.start_live_view()
     qtbot.waitUntil(
         lambda: all(len(window._trace_times[(w, 0)]) >= 2 for w in (410, 470, 560)),
-        timeout=15_000,
+        timeout=WAIT_MS,
     )
     readout = window.calibration_readouts[1].text()
     assert readout.startswith("Fiber 1: ") and readout.endswith("counts @ 470 nm")
@@ -1589,7 +1595,7 @@ def test_gui_live_view_draws_traces_and_roi_readouts(qtbot, tmp_path: Path) -> N
     fiber = window._current_live_rois()[0].fiber_id
     for wavelength in (410, 470, 560):
         label, name = window._wavelength_roi_value_labels[(wavelength, fiber)]
-        qtbot.waitUntil(lambda label=label, name=name: label.toPlainText() != name, timeout=5_000)
+        qtbot.waitUntil(lambda label=label, name=name: label.toPlainText() != name, timeout=WAIT_MS)
         assert label.toPlainText().startswith(f"{name} · ")
     _, values = window._curves[(470, 0)].getData()
     assert values is not None and len(values) >= 1
@@ -1600,7 +1606,7 @@ def test_gui_live_view_draws_traces_and_roi_readouts(qtbot, tmp_path: Path) -> N
     circle.setPos([circle.pos()[0] + 30, circle.pos()[1]])
     assert window._current_live_rois() != before
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     benches[-1].assert_all_off()
 
 
@@ -1613,7 +1619,7 @@ def test_gui_draws_ttl_edges_with_toggles_and_keeps_per_roi_notes(qtbot, tmp_pat
     run_preview_until_checked(window, qtbot)
 
     window.start_recording()
-    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=10_000)
+    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=WAIT_MS)
     assert window.note_edit.isEnabled()
     assert all(check.isChecked() for check in window.note_roi_checks.values())
     window.note_roi_checks["fiber_01"].setChecked(False)  # only ROI 2
@@ -2077,7 +2083,7 @@ def test_gui_crosstalk_test_reads_live_view_and_is_logged(qtbot, tmp_path: Path)
     assert set(dialog.dark) == set(window._active_trace_wavelengths)
     assert all(len(means) == 2 for means in dialog.dark.values())
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     assert not dialog.dark_button.isEnabled()
 
     window._set_crosstalk_summary("470 nm max 1.0 % (fiber_01 -> fiber_02)")
@@ -2197,15 +2203,15 @@ def test_gui_locks_roi_circles_while_recording_but_not_in_preview(qtbot, tmp_pat
     wanted = 2 * len(window._build_config().enabled_channels) + 2
     qtbot.waitUntil(
         lambda: sum(window._camera_frame_counts.values()) >= wanted or window._thread is None,
-        timeout=15_000,
+        timeout=WAIT_MS,
     )
     assert window._operation_kind == "preview" and editable()
     window.stop_recording()
-    qtbot.waitUntil(lambda: window._thread is None, timeout=15_000)
+    qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     assert window.last_error is None, window.last_error  # this preview also enables Record
 
     window.start_recording()
-    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=10_000)
+    qtbot.waitUntil(lambda: window._trace_latest_s is not None, timeout=WAIT_MS)
     assert window._operation_kind == "recording" and window._thread is not None
     circles = window._roi_items
     assert not any(c.isEnabled() or c.translatable for c in circles)
@@ -2577,7 +2583,7 @@ def test_gui_startup_notice_offers_an_update_and_can_be_switched_off(
     window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
     qtbot.addWidget(window)
 
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
     box = window._update_box
     assert "DBF 0.4.40 is available" in box.text()
     assert "update 0.4.40" in window.version_badge.text()
@@ -2603,14 +2609,14 @@ def test_gui_check_for_updates_button_always_answers(qtbot, tmp_path: Path, monk
 
     window.update_button.click()
 
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
     assert "is up to date" in window._update_box.text()
     assert window.update_button.isEnabled()
     window._update_box.done(0)
 
     _patched_update_check(monkeypatch, UpdateCheck("0.4.40", None, "OSError: offline"))
     window.update_button.click()
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=5000)
+    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
     assert "could not check" in window._update_box.text()
     window._update_box.done(0)
 
@@ -2624,7 +2630,7 @@ def test_gui_startup_check_stays_quiet_when_up_to_date_or_offline(
     window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
     qtbot.addWidget(window)
 
-    qtbot.waitUntil(lambda: window.last_update_check is not None, timeout=5000)
+    qtbot.waitUntil(lambda: window.last_update_check is not None, timeout=WAIT_MS)
     assert calls == [1] and window._update_box is None
     demo = MainWindow(output_directory=tmp_path, check_updates_at_startup=True, demo_only=True)
     qtbot.addWidget(demo)
