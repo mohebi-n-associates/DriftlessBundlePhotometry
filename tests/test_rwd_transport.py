@@ -330,6 +330,31 @@ def test_poll_acks_board_retransmissions_but_reports_each_edge_once() -> None:
     assert len(acks) == 3
 
 
+def test_transport_never_sends_or_acknowledges_unsafe_functions() -> None:
+    from driftless_photometry.hardware.rwd_controller_protocol import RWDCommand, RWDMessage
+
+    clock = SteppingClock()
+    board = SimulatedRWDBoard(clock=clock)
+    transport = RWDControllerTransport("COM9", serial_factory=lambda _: board, clock=clock)
+    transport.open()
+    for message_type in (RWDMessageType.COMMAND, RWDMessageType.INFO):
+        with pytest.raises(ValueError, match="unsafe"):
+            transport.command(RWDCommand(RWDFunction.RESTORE_DEFAULTS, b"", message_type))
+    board.inject_raw(
+        encode_rwd_message(
+            RWDMessage(RWDMessageType.REPLY, 77, RWDFunction.SET_MODEL, b"\x01"),
+            allow_unsafe=True,
+        )
+    )
+
+    result = transport.poll()
+
+    assert any("SET_MODEL" in malformed.reason for malformed in result.malformed)
+    assert not [m for m in board.received if m.function_id == RWDFunction.SET_MODEL]
+    assert not [m for m in board.received if m.function_id == RWDFunction.RESTORE_DEFAULTS]
+    transport.close()
+
+
 def test_poll_never_waits_on_an_idle_link() -> None:
     class CountingLink:
         is_open = True

@@ -221,13 +221,14 @@ def unescape_rwd_body(body: bytes) -> bytes:
 
 
 def encode_rwd_message(message: RWDMessage, *, allow_unsafe: bool = False) -> bytes:
-    """Encode one complete flagged frame."""
+    """Encode one complete flagged frame.
 
-    if (
-        message.message_type is RWDMessageType.COMMAND
-        and message.function_id in UNSAFE_RWD_FUNCTIONS
-        and not allow_unsafe
-    ):
+    Calibration, model, restore-defaults, and firmware functions are refused whatever
+    the message type: whether the board acts on them outside a COMMAND is unknown.
+    Only the board simulator passes ``allow_unsafe``.
+    """
+
+    if message.function_id in UNSAFE_RWD_FUNCTIONS and not allow_unsafe:
         raise ValueError(f"refusing to encode unsafe RWD command {message.function_name}")
     body = (
         RWD_FRAME_HEADER

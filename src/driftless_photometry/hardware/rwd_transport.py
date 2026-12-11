@@ -19,6 +19,7 @@ from driftless_photometry.faults import AcquisitionFault, AcquisitionFaultCode
 from .rwd_controller_protocol import (
     RWD_CONTROLLER_BAUDRATE,
     RWD_MODEL_CODES,
+    UNSAFE_RWD_FUNCTIONS,
     RWDCommand,
     RWDFrameError,
     RWDFrameStreamDecoder,
@@ -376,6 +377,9 @@ class RWDControllerTransport:
             )
 
     def _write(self, message: RWDMessage) -> None:
+        if message.function_id in UNSAFE_RWD_FUNCTIONS:
+            # Second guard; the codec refuses these too. DBF never sends them.
+            raise ValueError(f"refusing to send unsafe RWD function {message.function_name}")
         link = self._require_open()
         frame = encode_rwd_message(message)
         try:
@@ -414,6 +418,17 @@ class RWDControllerTransport:
     def _dispatch(self, message: RWDMessage, now: float) -> None:
         if message.message_type is RWDMessageType.ACK:
             self._acked.add(message.sequence)
+            return
+        if message.function_id in UNSAFE_RWD_FUNCTIONS:
+            # Never echo calibration, model, defaults, or firmware traffic back to the
+            # board, even as an acknowledgement.
+            self._malformed.append(
+                RWDMalformedFrame(
+                    message.data,
+                    f"board sent a {message.function_name} message; DBF does not take part "
+                    "in that function and did not acknowledge it",
+                )
+            )
             return
         if message.message_type in {RWDMessageType.COMMAND, RWDMessageType.REPLY}:
             self._write(ack_for(message))
