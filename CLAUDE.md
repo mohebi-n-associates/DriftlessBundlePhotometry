@@ -133,15 +133,20 @@ file set passes validation. Never label an unvalidated partial file as complete.
 - `domain`: typed frames, events, samples, and result records.
 - `timing`: wavelength schedules, tick unwrapping, and clock mapping.
 - `roi`: circular masks, hardware crop calculation, and signal extraction.
-- `hardware.camera`: camera interface; simulator and Thorlabs implementations.
-- `hardware.controller`: controller interface, protocol, and serial implementation.
+- `hardware.base`: the `RigSource` interface every acquisition source implements.
+  `hardware.simulator` is the Custom system's simulator; `hardware.thorlabs` only
+  detects the Thorlabs SDK (no camera implementation exists yet).
+- `hardware.controller_protocol` and `hardware.controller_serial`: the Custom
+  controller's protocol codec and lifecycle guard, and its serial transport.
 - `hardware.rwd_controller_protocol` and `hardware.rwd_usb_capture`: the RWD
   controller codec and the offline decoder for USB captures of RWD software sessions.
   Neither may touch hardware.
 - `hardware.rwd_timing`: RWD wavelength identity, trigger-grid timing, and TTL clock
   alignment. Pure; it must not touch hardware.
 - `hardware.rwd_transport`, `hardware.alvium`, and `hardware.rwd_rig`: the only RWD
-  modules that touch hardware. `hardware.rwd_board_simulator` and
+  modules that open hardware. `hardware.rwd_devices` (device check, LED power
+  measurement, output test) drives it only through them. `hardware.rwd_outputs`
+  (TTL output program timing) is pure. `hardware.rwd_board_simulator` and
   `hardware.rwd_rig_simulator` are their test and simulator stand-ins.
 - `acquisition`: explicit state machine and coordination; no GUI dependencies.
 - `rig_validation`: read-only acceptance audits of finished recordings; it never writes.
