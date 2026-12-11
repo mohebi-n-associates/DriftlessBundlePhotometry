@@ -657,6 +657,29 @@ def test_a_failure_while_setting_up_a_run_releases_the_engine(tmp_path: Path, mo
     assert result.reports
 
 
+def test_events_logged_outside_a_run_never_reach_a_recording(tmp_path: Path) -> None:
+    config = demo_config(tmp_path, fiber_count=1)
+    engine = AcquisitionEngine()
+    # Before 0.4.21 this waited and appeared in the next recording's session log.
+    assert engine.log_system_event(123.0, "roi_snr", "STALE") is False
+    assert engine.mark_event("stale mark") is False
+    logged: list[bool] = []
+
+    def log_during_the_run(progress) -> None:
+        if progress.frame_count == 3:
+            logged.append(engine.log_system_event(0.1, "roi_snr", "fresh"))
+
+    result = engine.run(
+        config, SimulatedRig(config), duration_s=0.5, on_progress=log_during_the_run
+    )
+
+    assert logged == [True]
+    assert engine.log_system_event(0.2, "roi_snr", "too late") is False
+    with NWBHDF5IO(result.reports[0].path, mode="r", load_namespaces=True) as io:
+        details = list(io.read().events["system_events"].to_dataframe()["detail"])
+    assert "fresh" in details and "STALE" not in details and "too late" not in details
+
+
 def test_a_stop_requested_before_preview_and_live_view_start_is_kept(tmp_path: Path) -> None:
     import time
 

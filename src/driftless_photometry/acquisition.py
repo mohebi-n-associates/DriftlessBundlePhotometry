@@ -412,8 +412,10 @@ class AcquisitionEngine:
         self._source: RigSource | None = None
         self._stop_requested = threading.Event()
         self._marks_lock = threading.Lock()
-        self._pending_marks: list[tuple[float, str, str]] = []
+        self._pending_marks: list[tuple[float, str, str, str]] = []
         self._pending_system_events: list[SystemEvent] = []
+        # Marks, notes and logged events are taken only while a run can still save them.
+        self._accepting_marks = False
         self.recovery_path: Path | None = None
 
     @property
@@ -437,12 +439,15 @@ class AcquisitionEngine:
 
     def mark_event(
         self, name: str, source: str = "key", *, at_monotonic_s: float | None = None
-    ) -> None:
+    ) -> bool:
         """Record a named operator event at ``at_monotonic_s`` (now by default).
 
         Thread-safe. The host instant is placed on the session clock through the most
         recently received camera frame, so it lags the true instant by that frame's
         delivery delay (one exposure plus readout, typically tens of milliseconds).
+
+        Returns False, recording nothing, once the run has stopped taking marks (it is
+        saving, or no run is active); marks are never kept for a later recording.
         """
 
         if source not in {"key", "button"}:
@@ -451,7 +456,10 @@ class AcquisitionEngine:
             raise ValueError("event marks need a name")
         pressed_s = time.monotonic() if at_monotonic_s is None else at_monotonic_s
         with self._marks_lock:
+            if not self._accepting_marks:
+                return False
             self._pending_marks.append((pressed_s, name, source, ""))
+        return True
 
     def add_note(
         self,
@@ -459,11 +467,12 @@ class AcquisitionEngine:
         fiber_ids: str | tuple[str, ...] = "",
         *,
         at_monotonic_s: float | None = None,
-    ) -> None:
+    ) -> bool:
         """Record a timestamped operator note for some ROIs, or for all when given "".
 
         Thread-safe and timed at submission like a marker. A note for several ROIs is one
         entry per ROI with the same timestamp, so each ROI's NWB file has its own.
+        Returns False, recording nothing, when no run is taking notes (see ``mark_event``).
         """
 
         text = text.strip()
@@ -476,19 +485,29 @@ class AcquisitionEngine:
         if not targets:
             raise ValueError("a note needs at least one ROI")
         with self._marks_lock:
+            if not self._accepting_marks:
+                return False
             for fiber_id in targets:
                 self._pending_marks.append((submitted_s, text, "note", fiber_id))
+        return True
 
-    def log_signal_warning(self, timestamp_s: float, fiber_id: str, detail: str) -> None:
+    def log_signal_warning(self, timestamp_s: float, fiber_id: str, detail: str) -> bool:
         """Log a live signal-check warning for one ROI at session time (thread-safe)."""
 
-        self.log_system_event(timestamp_s, "roi_signal_warning", f"{fiber_id}: {detail}")
+        return self.log_system_event(timestamp_s, "roi_signal_warning", f"{fiber_id}: {detail}")
 
-    def log_system_event(self, timestamp_s: float, event: str, detail: str) -> None:
-        """Log a display-derived diagnostic, such as live SNR, at session time."""
+    def log_system_event(self, timestamp_s: float, event: str, detail: str) -> bool:
+        """Log a display-derived diagnostic, such as live SNR, at session time.
+
+        Returns False, logging nothing, when no run is taking events (see ``mark_event``);
+        before 0.4.21 such an event waited and appeared in the next recording's log.
+        """
 
         with self._marks_lock:
+            if not self._accepting_marks:
+                return False
             self._pending_system_events.append(SystemEvent(max(0.0, timestamp_s), event, detail))
+        return True
 
     def run(
         self,
@@ -527,7 +546,10 @@ class AcquisitionEngine:
         # The stop flag is cleared when a run ends, not here: a Stop requested while the
         # worker was starting this run must still end it.
         with self._marks_lock:
+            # Anything left from before this run belongs to no recording.
             self._pending_marks.clear()
+            self._pending_system_events.clear()
+            self._accepting_marks = True
         last_frame_monotonic_s: float | None = None
         new_marks: list[EventMark] = []
         new_edges: list[TTLEdge] = []
@@ -591,12 +613,15 @@ class AcquisitionEngine:
                 spool.submit_event_mark(mark)
                 new_marks.append(mark)
 
-            def flush_operator_marks() -> None:
+            def flush_operator_marks(*, final: bool = False) -> None:
                 with self._marks_lock:
                     pending = self._pending_marks[:]
                     self._pending_marks.clear()
                     system_events = self._pending_system_events[:]
                     self._pending_system_events.clear()
+                    if final:
+                        # Later submissions could not reach the spool; refuse them.
+                        self._accepting_marks = False
                 for event in system_events:
                     spool.submit_system_event(event)
                 for pressed_s, name, mark_source, fiber_id in pending:
@@ -779,7 +804,7 @@ class AcquisitionEngine:
                 # After stop(), keep reading until the source ends so that it can hand
                 # over the events it observed while shutting down.
             if frame_count:
-                flush_operator_marks()
+                flush_operator_marks(final=True)
             if frame_count == 0:
                 if self._stop_requested.is_set():
                     spool.close(complete=False)
@@ -867,6 +892,8 @@ class AcquisitionEngine:
             finally:
                 self._source = None
                 self._stop_requested.clear()
+                with self._marks_lock:
+                    self._accepting_marks = False
                 self._run_lock.release()
 
     def reset_error(self, on_state: StateCallback | None = None) -> None:

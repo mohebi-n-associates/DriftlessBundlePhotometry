@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.21 - 2026-12-11
+
+### Fixed
+
+- **A recording's log no longer picks up events from before it started.** Live
+  diagnostics logged between recordings (such as an SNR reading) waited in a queue and
+  appeared in the next recording's session log and NWB files. Markers, notes, and
+  logged events are now taken only while a recording can still save them: from its
+  start until it begins saving. Anything sent outside that time is refused rather than
+  held. Markers and notes before this change were already cleared at the start.
+
 ## 0.4.20 - 2026-12-11
 
 ### Fixed
