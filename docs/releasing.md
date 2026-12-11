@@ -12,7 +12,10 @@ and `SHA256SUMS.txt` to the matching GitHub release.
 An owner of the GitHub repository and the relevant package indexes must complete
 these steps once. No PyPI API token is stored in GitHub.
 
-1. In GitHub, create an environment named `pypi` and require a trusted reviewer.
+1. In GitHub, create an environment named `pypi` and require a trusted reviewer
+   (Settings → Environments → `pypi` → Required reviewers). The workflow cannot check
+   this; without it, publishing goes ahead with no approval step. Restrict the
+   environment's deployment branches and tags to `v*` tags.
 2. On PyPI, add a pending Trusted Publisher for:
    - PyPI project: `driftless-bundle-photometry`
    - GitHub owner: `mohebi-n-associates`
@@ -40,15 +43,19 @@ provenance attestations; it does not use a password or repository secret.
    python -m pytest
    python -m build
    python -m twine check --strict dist/*
-   python tools/release.py check v0.2.1
+   python tools/release.py check v<project-version>
    ```
 
 4. Commit the release preparation, create and push the matching annotated tag, then
    create a GitHub release from that tag. Publishing the GitHub release starts the
    protected workflow.
-5. Approve the `pypi` deployment when requested. Do not approve it unless the Python
+5. The workflow first runs the whole CI workflow (lint, tests on Windows and macOS
+   with Python 3.11–3.13, wheel smoke tests) on the release tag. Nothing is built or
+   published unless every job passes. A release whose CI fails publishes nothing; fix
+   the problem and release a new version.
+6. Approve the `pypi` deployment when requested. Do not approve it unless the Python
    distribution checks and Windows install/uninstall smoke test passed.
-6. Confirm that the GitHub release contains one `.whl`, one `.tar.gz`, the versioned
+7. Confirm that the GitHub release contains one `.whl`, one `.tar.gz`, the versioned
    Windows Setup `.exe`, and `SHA256SUMS.txt`, and that PyPI shows the same version.
 
 The workflow fails before publication when the tag, package version, README, or
