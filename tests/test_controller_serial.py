@@ -109,3 +109,64 @@ def test_a_failed_hello_releases_the_port() -> None:
         transport.open()
 
     assert not fake.is_open and not transport.is_open  # held the COM port before 0.4.39
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def test_handshake_and_configuration_wait_for_the_controllers_answers() -> None:
+    import pytest
+
+    from driftless_photometry.hardware import ProtocolError
+
+    ready = ControllerMessage(MessageType.READY, 0, {"protocol_version": 1, "firmware": "fw 1.0"})
+    early_ttl = ControllerMessage(MessageType.TTL, 1, {"line": 1})
+    ack = ControllerMessage(MessageType.ACK, 2, {"config_sequence": 1})
+    fake = _FakeSerial(encode_message(ready) + encode_message(early_ttl) + encode_message(ack))
+    transport = SerialControllerTransport(
+        "COM7", serial_factory=_factory(fake), sleep=lambda _s: None
+    )
+    transport.open()
+
+    assert transport.handshake()["firmware"] == "fw 1.0"
+    assert transport.configure({"fps": 30}) == 1  # HELLO was 0
+    assert transport.read_available() == (early_ttl,)  # kept, not swallowed
+
+    silent = _FakeSerial()
+    clock = _Clock()
+
+    def tick(seconds: float) -> None:
+        clock.now += seconds
+
+    quiet = SerialControllerTransport(
+        "COM7", serial_factory=_factory(silent), clock=clock, sleep=tick
+    )
+    quiet.open()
+    with pytest.raises(ProtocolError, match="did not answer HELLO with READY"):
+        quiet.handshake(timeout_s=0.5)
+
+
+def test_service_sends_heartbeats_and_faults_a_silent_controller() -> None:
+    import pytest
+
+    from driftless_photometry.faults import AcquisitionFault
+
+    fake = _FakeSerial()
+    clock = _Clock()
+    transport = SerialControllerTransport(
+        "COM7", serial_factory=_factory(fake), clock=clock, heartbeat_interval_s=0.5
+    )
+    transport.open()
+    clock.now = 0.6
+    fake.incoming.extend(encode_message(ControllerMessage(MessageType.HEARTBEAT, 1, {})))
+    transport.service()
+    assert decode_message(fake.writes[-1]).message_type is MessageType.HEARTBEAT
+
+    clock.now = 3.0  # nothing received for 2.4 s, past the 2 s watchdog
+    with pytest.raises(AcquisitionFault, match="sent nothing"):
+        transport.service()

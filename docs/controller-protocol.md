@@ -9,25 +9,43 @@ UTF-8 encoded, versioned, sequenced, and protected by an eight-digit hexadecimal
 CRC32. The streaming decoder accepts serial fragmentation, bounds its input buffer,
 and rejects malformed, corrupt, unknown-version, and unknown-type messages.
 
-Required lifecycle:
+Required lifecycle, as reported by the controller:
 
 ```text
-DISCONNECTED --READY--> READY --ARM--> ARMED --START--> RUNNING
-                                  \--STOP--> READY <--STOP--/
-any state --ERROR--> ERROR --physical safe/reset--> DISCONNECTED
+DISCONNECTED --READY--> READY --ACK--> CONFIGURED --ARM--> ARMED --START--> RUNNING
+                                       ^   ^------STOP------/                 |
+                                       \------------------STOP---------------/
+any state --ERROR--> ERROR --READY (after a reset and new handshake)--> READY
 ```
 
-`HELLO` negotiates the protocol and firmware identity. `CONFIG` carries channel
-voltages, schedule, TTL edge selection, trigger timing, and watchdog interval;
-`ACK` must refer to the accepted configuration. `EXPOSURE` and `TTL` are immutable
-records with raw controller ticks and independent monotonic sequences. `HEARTBEAT`
-maintains the watchdog. `STOP`, disconnect, parse failure, watchdog expiry, reset,
-and firmware error must disable every LED gate and drive intensity outputs to their
+The host opens the port and sends `HELLO`. The controller answers `READY` with
+`protocol_version` and `firmware` in its payload. The host sends `CONFIG` (channel
+voltages, schedule, TTL edge selection, trigger timing, watchdog interval), and the
+controller accepts it with an `ACK` whose payload names `config_sequence`, the
+CONFIG's sequence number. Arming needs an accepted configuration. The controller
+confirms `ARM`, `START`, and `STOP` by sending the same type. `TTL` edges may arrive
+while armed (a TTL start condition) or running; `EXPOSURE` records only while running.
+A `HELLO` from the controller after the handshake means it restarted and is an error.
+`EXPOSURE` and `TTL` are immutable records with raw controller ticks. `HEARTBEAT`
+flows both ways. `STOP`, disconnect, parse failure, watchdog expiry, reset, and
+firmware error must disable every LED gate and drive intensity outputs to their
 electrically characterized safe state.
 
-The codec, bounded streaming decoder, host lifecycle guard, and single-owner serial
-transport are implemented and simulator-tested. The transport sends `HELLO` when it
-opens and makes a best-effort `STOP` before closing. Firmware, integration of the
-transport with the matched camera stream, DAC selection, electrical levels, trigger
-pulse widths, watchdog latency, and clock accuracy still require hardware
-implementation and bench characterization before animal experiments.
+What the host implements (tested against fake serial ports, not firmware):
+
+- the codec and a bounded streaming decoder that never raises, reporting each damaged
+  line in order with the messages around it;
+- the lifecycle guard above (`ControllerLifecycleGuard`);
+- `SerialControllerTransport`: `HELLO` on open, `handshake()` (waits for a valid
+  `READY`), `configure()` (waits for the `ACK` naming its CONFIG), and `service()`
+  (sends a `HEARTBEAT` every 0.5 s and raises a controller-disconnect fault when
+  nothing has arrived for 2 s);
+- a best-effort `STOP` before closing.
+
+Not yet specified or enforced: per-stream sequence numbering for `EXPOSURE` and `TTL`,
+payload schemas for each message type, and the meaning of canonical JSON on receipt.
+No firmware implements this protocol yet, and the Custom system records only from
+the simulator. Firmware, integration with the matched camera stream, DAC selection,
+electrical levels, trigger pulse widths, watchdog latency, and clock accuracy still
+require hardware implementation and bench characterization before animal
+experiments.

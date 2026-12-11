@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from contextlib import suppress
 from typing import Protocol
+
+from driftless_photometry.faults import AcquisitionFault, AcquisitionFaultCode
 
 from .controller_protocol import (
     PROTOCOL_VERSION,
@@ -13,6 +16,7 @@ from .controller_protocol import (
     MalformedControllerLine,
     MessageStreamDecoder,
     MessageType,
+    ProtocolError,
     encode_message,
 )
 
@@ -43,11 +47,17 @@ class SerialControllerTransport:
         baudrate: int = 1_000_000,
         timeout_s: float = 0.1,
         serial_factory: SerialFactory | None = None,
+        heartbeat_interval_s: float = 0.5,
+        watchdog_timeout_s: float = 2.0,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         if not port:
             raise ValueError("serial port must not be empty")
         if baudrate <= 0 or timeout_s <= 0:
             raise ValueError("baudrate and timeout must be positive")
+        if not 0 < heartbeat_interval_s < watchdog_timeout_s:
+            raise ValueError("the heartbeat interval must be shorter than the watchdog timeout")
         self._port_name = port
         self._baudrate = baudrate
         self._timeout_s = timeout_s
@@ -56,6 +66,14 @@ class SerialControllerTransport:
         self._decoder = MessageStreamDecoder()
         self._next_sequence = 0
         self._write_lock = threading.Lock()
+        self._heartbeat_interval_s = heartbeat_interval_s
+        self._watchdog_timeout_s = watchdog_timeout_s
+        self._clock = clock
+        self._sleep = sleep
+        self._pending: list[ControllerMessage | MalformedControllerLine] = []
+        self._last_sent_s = 0.0
+        self._last_received_s = 0.0
+        self.firmware: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -80,6 +98,7 @@ class SerialControllerTransport:
                 MessageType.HELLO,
                 {"host": "driftless-bundle-photometry", "protocol_version": PROTOCOL_VERSION},
             )
+            self._last_received_s = self._clock()  # the watchdog runs from the open
         except BaseException:
             # Release the port: left open, Windows keeps the COM port busy until exit.
             port, self._serial = self._serial, None
@@ -97,6 +116,7 @@ class SerialControllerTransport:
                 raise OSError(f"short controller serial write: {written} of {len(encoded)} bytes")
             serial_port.flush()
             self._next_sequence += 1
+            self._last_sent_s = self._clock()
             return sequence
 
     def read_available(self) -> tuple[ControllerMessage | MalformedControllerLine, ...]:
@@ -105,7 +125,83 @@ class SerialControllerTransport:
         serial_port = self._require_open()
         waiting = serial_port.in_waiting
         # Feed even with nothing new: lines already buffered must still be delivered.
-        return self._decoder.feed(serial_port.read(waiting) if waiting > 0 else b"")
+        received = self._decoder.feed(serial_port.read(waiting) if waiting > 0 else b"")
+        if received:
+            self._last_received_s = self._clock()
+        pending, self._pending = self._pending, []
+        return (*pending, *received)
+
+    def handshake(self, timeout_s: float = 2.0) -> dict[str, object]:
+        """Wait for the controller's READY to the HELLO sent on open; return its payload.
+
+        READY must name this host's protocol version and the firmware identity.
+        """
+
+        ready = self._wait_for(
+            lambda m: m.message_type is MessageType.READY,
+            timeout_s,
+            "answer HELLO with READY",
+        )
+        version = ready.payload.get("protocol_version")
+        firmware = ready.payload.get("firmware")
+        if version != PROTOCOL_VERSION or not firmware:
+            raise ProtocolError(
+                f"controller READY must name protocol version {PROTOCOL_VERSION} and its "
+                f"firmware; got {ready.payload}"
+            )
+        self.firmware = str(firmware)
+        return dict(ready.payload)
+
+    def configure(self, payload: dict[str, object], timeout_s: float = 2.0) -> int:
+        """Send CONFIG and wait for the ACK that names its sequence; return the sequence."""
+
+        sequence = self.send(MessageType.CONFIG, payload)
+        self._wait_for(
+            lambda m: (
+                m.message_type is MessageType.ACK and m.payload.get("config_sequence") == sequence
+            ),
+            timeout_s,
+            f"acknowledge configuration {sequence}",
+        )
+        return sequence
+
+    def service(self) -> tuple[ControllerMessage | MalformedControllerLine, ...]:
+        """Read what arrived, send a heartbeat when due, and enforce the watchdog.
+
+        Call regularly from the owning thread. A controller silent for longer than the
+        watchdog timeout raises ``AcquisitionFault(CONTROLLER_DISCONNECT)``: the
+        firmware must then have turned its LEDs off on its own watchdog.
+        """
+
+        received = self.read_available()
+        now = self._clock()
+        if now - self._last_received_s > self._watchdog_timeout_s:
+            raise AcquisitionFault(
+                AcquisitionFaultCode.CONTROLLER_DISCONNECT,
+                f"the timing controller sent nothing for {now - self._last_received_s:.1f} s "
+                f"(watchdog {self._watchdog_timeout_s:g} s)",
+            )
+        if now - self._last_sent_s >= self._heartbeat_interval_s:
+            self.send(MessageType.HEARTBEAT, {})
+        return received
+
+    def _wait_for(self, matches, timeout_s: float, what: str) -> ControllerMessage:
+        deadline = self._clock() + timeout_s
+        kept: list[ControllerMessage | MalformedControllerLine] = []
+        try:
+            while True:
+                batch = self.read_available()
+                for index, item in enumerate(batch):
+                    if isinstance(item, ControllerMessage) and matches(item):
+                        kept.extend(batch[index + 1 :])  # what came after it is kept too
+                        return item
+                    kept.append(item)
+                if self._clock() >= deadline:
+                    raise ProtocolError(f"the controller did not {what} within {timeout_s:g} s")
+                self._sleep(0.005)
+        finally:
+            # Everything else stays for the next read, in order.
+            self._pending = kept + self._pending
 
     def close(self) -> None:
         serial_port = self._serial
