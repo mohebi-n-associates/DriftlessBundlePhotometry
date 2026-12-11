@@ -16,8 +16,16 @@ env:
   RELEASE_TAG: ${{ github.event.release.tag_name }}
 
 jobs:
+  ci:
+    # Nothing is built or published unless the full CI workflow (lint, the Windows and
+    # macOS test matrix on every supported Python, and wheel smoke tests) passes on the
+    # exact release tag. v0.4.5 was published while CI on its commit was failing.
+    name: CI on the release tag
+    uses: ./.github/workflows/ci.yml
+
   python-distributions:
     name: Build and verify Python distributions
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -61,6 +69,7 @@ jobs:
 
   windows-installer:
     name: Build and verify Windows installer
+    needs: ci
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7

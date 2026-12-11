@@ -64,3 +64,25 @@ def test_sha256_manifest_is_sorted_and_uses_basename(tmp_path: Path) -> None:
         f"{hashlib.sha256(b'second').hexdigest()}  b.whl",
     ]
     assert destination.read_text(encoding="utf-8").splitlines() == expected
+
+
+def test_release_builds_and_publishes_only_after_ci_passes_on_the_tag() -> None:
+    import yaml
+
+    workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    release = yaml.safe_load((workflows / "release.yml").read_text(encoding="utf-8"))
+
+    # PyYAML reads the bare key ``on`` as True.
+    assert "workflow_call" in ci[True]
+    jobs = release["jobs"]
+    assert jobs["ci"]["uses"] == "./.github/workflows/ci.yml"
+    for name, job in jobs.items():
+        if name == "ci":
+            continue
+        needs = job.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        # Every job depends on CI directly or through a job that does.
+        assert needs, f"release job {name} runs without waiting for CI"
+    assert jobs["python-distributions"]["needs"] == "ci"
+    assert jobs["windows-installer"]["needs"] == "ci"

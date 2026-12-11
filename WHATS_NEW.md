@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.17 - 2026-12-11
+
+### Changed
+
+- **Releases are published only after the full tests pass on the release itself.** The
+  release workflow now first runs every CI check (lint, the Windows and macOS tests on
+  Python 3.11, 3.12 and 3.13, and the wheel checks) on the exact release tag. Nothing is
+  built or published to PyPI or the installer download unless all of them pass. 0.4.5
+  was published while those checks were failing on its commit. `docs/releasing.md` now
+  describes this, says how to require a reviewer for the PyPI step (a repository
+  setting the owner must turn on), and no longer refers to an old version.
+
 ## 0.4.16 - 2026-12-11
 
 ### Fixed
