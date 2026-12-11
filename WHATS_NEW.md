@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.35 - 2026-12-11
+
+### Fixed
+
+- **Rolling dF/F no longer slows the window on long views.** In rolling-baseline dF/F,
+  each trace's baseline was worked out at every stored point in view: about a second
+  of work per redraw with nine ROIs and three wavelengths on the full horizon, enough
+  to make the window sluggish. It is now worked out at no more points than the screen
+  can show and filled in between, about six times faster. The traces look the same.
+  This is display only; recorded data are unchanged.
+
 ## 0.4.34 - 2026-12-11
 
 ### Fixed

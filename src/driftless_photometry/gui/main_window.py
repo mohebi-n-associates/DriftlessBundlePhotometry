@@ -161,7 +161,7 @@ from .trace_display import (
     fitted_control_f0,
     gap_midpoints,
     refresh_interval_s,
-    rolling_f0,
+    rolling_f0_for_display,
     trailing_mean,
 )
 from .trace_markers import ShadedSpansItem, VerticalLinesItem
@@ -4721,7 +4721,7 @@ class MainWindow(QMainWindow):
                 window_s = self.trace_baseline_spin.value()
                 # Only the visible span and one window before it can affect what is shown.
                 low = int(np.searchsorted(times, selected_times[0] - window_s, side="left"))
-                f0 = rolling_f0(
+                f0 = rolling_f0_for_display(
                     times[low:stop_index], all_values[low:stop_index], window_s, selected_times
                 )
                 with np.errstate(divide="ignore", invalid="ignore"):
