@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.61** · [What's new](WHATS_NEW.md)
+**Version 0.4.62** · [What's new](WHATS_NEW.md)
 
 Driftless Bundle Photometry (DBF) records multichannel fiber photometry from a camera
 imaging the face of a fiber bundle. It interleaves the excitation LEDs, measures each
@@ -356,6 +356,11 @@ and the spool is kept:
 ```bash
 dbf --recover-spool path/to/session.photometry-spool --salvage
 ```
+
+Recovery also reports what a crash left half-written, as system events in every file:
+a chunk that was written but never indexed is recovered
+(`spool_unindexed_chunk_recovered`), and a chunk still being written when the computer
+stopped is named as lost (`spool_partial_chunk`), with its time marked invalid.
 
 Inspect direct child spools without creating or removing files:
 

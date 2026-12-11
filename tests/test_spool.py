@@ -549,3 +549,94 @@ def test_loading_reads_each_chunk_array_once(tmp_path: Path, monkeypatch) -> Non
     chunks = len(list((spool.path / "chunks").glob("chunk_*.npz")))
     fields = len(lookups) / chunks
     assert fields <= 16, f"{fields:.0f} array reads per chunk of 8 frames"
+
+
+def _crash_copy(spool: SessionSpool) -> Path:
+    """The spool as an interrupted recording leaves it (manifest says incomplete)."""
+
+    manifest_path = spool.path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["complete"] = False
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    return spool.path
+
+
+def test_chunk_written_but_never_indexed_is_recovered_and_reported(tmp_path: Path) -> None:
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=1)
+    _submit_frames(spool, 4)
+    spool.close()
+    path = _crash_copy(spool)
+    index = path / "chunks.jsonl"
+    # The crash came after the last chunk was renamed into place, before its index line.
+    index.write_text("".join(index.read_text().splitlines(keepends=True)[:3]), "utf-8")
+
+    loaded = load_session_spool(path)
+
+    assert len(loaded.data.frame_ids) == 4
+    kinds = [event.event for event in loaded.data.system_events]
+    assert "spool_unindexed_chunk_recovered" in kinds
+
+
+def test_unindexed_chunk_that_does_not_follow_the_index_is_reported(tmp_path: Path) -> None:
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=1)
+    _submit_frames(spool, 3)
+    spool.close()
+    path = _crash_copy(spool)
+    stray = path / "chunks" / "chunk_000099.npz"
+    stray.write_bytes((path / "chunks" / "chunk_000000.npz").read_bytes())
+    (path / "chunks" / "chunk_000003.npz.tmp").write_bytes(b"partial")
+
+    loaded = load_session_spool(path)
+
+    assert len(loaded.data.frame_ids) == 3
+    events = {event.event: event.detail for event in loaded.data.system_events}
+    assert "chunk_000099.npz" in events["spool_unindexed_chunk"]
+    assert "chunk_000003.npz.tmp" in events["spool_partial_chunk"]
+    assert "spool_partial_chunk" in {i.source_event for i in loaded.data.invalid_times}
+
+
+def test_calibration_image_is_in_the_manifest_before_the_first_index_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    states: list[tuple[bool, int]] = []
+    original = SessionSpool._write_manifest
+
+    def recording(self: SessionSpool) -> None:
+        index = self.path / "chunks.jsonl"
+        lines = len(index.read_text().splitlines()) if index.exists() else 0
+        states.append((self._manifest["calibration_image"] is not None, lines))
+        original(self)
+
+    monkeypatch.setattr(SessionSpool, "_write_manifest", recording)
+    spool = SessionSpool(config, chunk_size=1)
+    _submit_frames(spool, 2)
+    spool.close()
+
+    first_with_calibration = next(lines for has, lines in states if has)
+    assert first_with_calibration == 0
+
+
+def test_older_spool_with_calibration_missing_from_the_manifest_still_loads(
+    tmp_path: Path,
+) -> None:
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=1)
+    _submit_frames(spool, 2)
+    spool.close()
+    path = _crash_copy(spool)
+    manifest_path = path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["calibration_image"] = None
+    manifest["wavelength_images"] = {}
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    loaded = load_session_spool(path)
+
+    assert len(loaded.data.frame_ids) == 2
+    assert loaded.calibration_image.dtype == np.uint16
+    assert len(loaded.wavelength_images) == 2
+    kinds = [event.event for event in loaded.data.system_events]
+    assert kinds.count("spool_reference_unverified") == 3
