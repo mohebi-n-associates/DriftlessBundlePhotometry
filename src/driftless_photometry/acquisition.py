@@ -499,10 +499,12 @@ class AcquisitionEngine:
         new_marks: list[EventMark] = []
         new_edges: list[TTLEdge] = []
         new_invalid: list[InvalidTimeInterval] = []
-        classifier = TTLPulseClassifier(config.ttl_events)
-        dff_watchers = DffThresholdWatcher.for_config(config)
         trigger_output = getattr(source, "trigger_output", None)
         try:
+            # Inside ``try``: anything raised from here on releases the run lock and
+            # leaves the engine in ERROR rather than wedged in a half-started run.
+            classifier = TTLPulseClassifier(config.ttl_events)
+            dff_watchers = DffThresholdWatcher.for_config(config)
             if self.state is AcquisitionState.DISCONNECTED:
                 self._transition(AcquisitionState.READY, on_state)
             if self.state is not AcquisitionState.READY:
@@ -676,6 +678,11 @@ class AcquisitionEngine:
                 submit_edges(rig_packet.ttl_edges)
                 for watcher in dff_watchers:
                     reason = watcher.observe(sample, packet.exposure.camera_index)
+                    notice = watcher.take_notice()
+                    if notice is not None:
+                        spool.submit_system_event(
+                            SystemEvent(timestamp, "ttl_output_dff_trigger_off", notice)
+                        )
                     if reason is not None and trigger_output is not None:
                         spool.submit_system_event(
                             SystemEvent(timestamp, "ttl_output_dff_trigger", reason)
