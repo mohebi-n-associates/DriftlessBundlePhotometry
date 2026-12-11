@@ -4,9 +4,10 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pytest
+from pydantic import ValidationError
 from pynwb import NWBHDF5IO, validate
 
-from driftless_photometry.config import CUSTOM_PROFILE, demo_config
+from driftless_photometry.config import CUSTOM_PROFILE, SessionConfig, demo_config
 from driftless_photometry.domain import (
     AcquisitionData,
     ExposureRecord,
@@ -282,6 +283,37 @@ def test_each_nwb_is_synced_to_disk_before_it_is_promoted(tmp_path: Path, monkey
     assert len(reports) == 2 and all(report.path.exists() for report in reports)
     assert not unsynced
     assert {os.stat(report.path).st_ino for report in reports} <= synced
+
+
+def test_roi_files_differing_only_in_letter_case_get_distinct_names(tmp_path: Path) -> None:
+    # Windows and macOS treat "DMS" and "dms" as one file name; before 0.4.16 one ROI's
+    # file overwrote the other's and was promoted under the wrong name.
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    rois = [
+        config.rois[0].model_copy(update={"animal_id": "m1", "label": "DMS"}),
+        config.rois[1].model_copy(update={"animal_id": "m1", "label": "dms"}),
+    ]
+    config = SessionConfig.model_validate(
+        {**config.model_dump(), "rois": [roi.model_dump() for roi in rois]}
+    )
+
+    reports = write_session_nwbs(config, data, calibration_image=frames[0])
+
+    names = [report.path.name.casefold() for report in reports]
+    assert len(set(names)) == 2
+    for report, roi in zip(reports, config.enabled_rois, strict=True):
+        assert roi.fiber_id in report.path.name
+        with NWBHDF5IO(report.path, mode="r", load_namespaces=True) as io:
+            assert io.read().session_id.endswith(roi.fiber_id)
+
+
+def test_animal_ids_differing_only_in_letter_case_are_refused(tmp_path: Path) -> None:
+    config, _data, _frames = _golden_data(tmp_path, raw_capture=False)
+    payload = config.model_dump()
+    payload["rois"][0]["animal_id"] = "m1"
+    payload["rois"][1]["animal_id"] = "M1"
+    with pytest.raises(ValidationError, match="would share one folder"):
+        SessionConfig.model_validate(payload)
 
 
 def test_nwb_without_raw_frames_retains_frame_provenance(tmp_path: Path) -> None:

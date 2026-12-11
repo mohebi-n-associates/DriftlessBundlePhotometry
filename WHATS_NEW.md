@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.16 - 2026-12-11
+
+### Fixed
+
+- **Names that differ only in capital letters no longer overwrite each other's files.**
+  Windows and macOS treat `DMS` and `dms`, or `M1` and `m1`, as the same file or folder
+  name. Two ROIs of one animal whose labels or regions differed only in capitals were
+  given the "same" NWB file name: one ROI's data overwrote the other's and was saved
+  under the wrong ROI's name, and recovery then refused the recording. Such ROIs now
+  get their fiber ID added to the name, as ROIs with identical names already did. Two
+  animal IDs that differ only in capitals (or in leading or trailing dots and
+  underscores) would share one animal folder, so settings with them are now refused
+  with "animal IDs 'm1' and 'M1' would share one folder"; spell each animal's ID the
+  same way everywhere.
+
 ## 0.4.15 - 2026-12-11
 
 ### Fixed

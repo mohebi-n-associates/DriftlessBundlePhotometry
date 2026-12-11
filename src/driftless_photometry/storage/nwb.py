@@ -1477,7 +1477,15 @@ def _roi_output_paths(config: SessionConfig, roi: ROIConfig) -> tuple[Path, Path
 
     output_directory = animal_folder(config, roi)
     parts = _roi_name_parts(roi)
-    shared = sum(_roi_name_parts(other) == parts for other in config.enabled_rois) > 1
+    # Compare without letter case: Windows and macOS treat "DMS" and "dms" as one file.
+    folded = tuple(part.casefold() for part in parts)
+    shared = (
+        sum(
+            tuple(part.casefold() for part in _roi_name_parts(other)) == folded
+            for other in config.enabled_rois
+        )
+        > 1
+    )
     stem = "_".join(
         (*parts, *((_safe_filename(roi.fiber_id),) if shared else ()), session_stamp(config))
     )
@@ -1485,6 +1493,20 @@ def _roi_output_paths(config: SessionConfig, roi: ROIConfig) -> tuple[Path, Path
         output_directory / f"{stem}.nwb",
         output_directory / f"{stem}.partial.nwb",
     )
+
+
+def _require_distinct_paths(paths: list[tuple[Path, Path]]) -> None:
+    """Refuse a file set in which two ROIs would write the same file.
+
+    On a case-insensitive volume one ROI's partial would overwrite another's, and the
+    survivor would be promoted under the wrong ROI's name.
+    """
+
+    seen: dict[str, Path] = {}
+    for path in (path for pair in paths for path in pair):
+        first = seen.setdefault(str(path).casefold(), path)
+        if first is not path:
+            raise ValueError(f"two ROIs would write the same NWB file: {first} and {path}")
 
 
 def _write_roi_partial_nwb(
@@ -1644,6 +1666,7 @@ def write_session_nwbs(
     output_directory = config.output_directory.expanduser().resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
     paths = [_roi_output_paths(config, roi) for roi in config.enabled_rois]
+    _require_distinct_paths(paths)
     collisions = [path for pair in paths for path in pair if path.exists()]
     if collisions:
         rendered = ", ".join(str(path) for path in collisions)
@@ -1709,6 +1732,7 @@ def recover_or_resume_session_nwbs(
     output_directory = config.output_directory.expanduser().resolve()
     output_directory.mkdir(parents=True, exist_ok=True)
     paths = [_roi_output_paths(config, roi) for roi in config.enabled_rois]
+    _require_distinct_paths(paths)
     if on_progress is not None:
         on_progress(
             FinalizationProgress(
