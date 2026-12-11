@@ -720,8 +720,6 @@ def test_each_animal_gets_a_dated_folder_with_its_nwbs_log_settings_and_roi_maps
     # ROIs 1 and 3 are the same animal; they share its folder.
     shared = config.rois[2].model_copy(update={"animal_id": "animal-01"})
     config = config.model_copy(update={"rois": (config.rois[0], config.rois[1], shared)})
-    stamp = session_stamp(config)
-    date = stamp.split("_")[0]
     engine = AcquisitionEngine()
 
     def note_once(progress) -> None:
@@ -730,7 +728,13 @@ def test_each_animal_gets_a_dated_folder_with_its_nwbs_log_settings_and_roi_maps
 
     result = engine.run(config, SimulatedRig(config), duration_s=1.0, on_progress=note_once)
 
-    assert f"{config.session_start_time.astimezone():%Y-%m-%d}" == date  # local date
+    # The source re-stamps the session start when it begins, so read the stamp the
+    # recording actually used rather than computing it before the run (a second
+    # boundary crossed during setup made this test flaky).
+    restored, _warnings = configuration_from_nwb(result.reports[0].path)
+    stamp = session_stamp(restored)
+    date = stamp.split("_")[0]
+    assert f"{restored.session_start_time.astimezone():%Y-%m-%d}" == date  # local date
     assert sorted(path.name for path in tmp_path.iterdir()) == ["animal-01", "animal-02"]
     for animal, labels in (("animal-01", ("Fiber_1", "Fiber_3")), ("animal-02", ("Fiber_2",))):
         folder = tmp_path / animal / date / "Photometry"
@@ -756,7 +760,6 @@ def test_each_animal_gets_a_dated_folder_with_its_nwbs_log_settings_and_roi_maps
         assert "roi_map_470nm" in images
     assert str(embedded).startswith("Driftless Bundle Photometry session log")
     assert "saline injection [fiber_02]" in str(embedded)
-    restored, _warnings = configuration_from_nwb(result.reports[0].path)
     assert restored.output_directory == config.output_directory  # the root, not the folder
 
 
