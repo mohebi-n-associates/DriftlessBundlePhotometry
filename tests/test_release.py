@@ -86,3 +86,31 @@ def test_release_builds_and_publishes_only_after_ci_passes_on_the_tag() -> None:
         assert needs, f"release job {name} runs without waiting for CI"
     assert jobs["python-distributions"]["needs"] == "ci"
     assert jobs["windows-installer"]["needs"] == "ci"
+
+
+def test_the_nwb_stack_is_pinned_within_the_declared_ranges_and_used_everywhere() -> None:
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    root = Path(__file__).resolve().parents[1]
+    pins = {}
+    for line in (root / "constraints" / "nwb-stack.txt").read_text().splitlines():
+        if line.strip() and not line.startswith("#"):
+            name, version = line.split("==")
+            pins[name.strip()] = version.strip()
+    assert set(pins) == {
+        "pynwb",
+        "hdmf",
+        "ndx-fiber-photometry",
+        "ndx-ophys-devices",
+        "nwbinspector",
+    }
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    declared = {Requirement(r).name: Requirement(r) for r in project["project"]["dependencies"]}
+    for name, version in pins.items():
+        assert name in declared, f"{name} is pinned but not declared"
+        assert declared[name].specifier.contains(version), f"{name}=={version} out of range"
+    for workflow in ("ci.yml", "release.yml"):
+        text = (root / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+        assert "PIP_CONSTRAINT: ${{ github.workspace }}/constraints/nwb-stack.txt" in text

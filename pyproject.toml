@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "driftless-bundle-photometry"
-version = "0.4.42"
+version = "0.4.43"
 description = "Trace-first multichannel fiber photometry acquisition and NWB recording"
 readme = "readme.md"
 requires-python = ">=3.11,<3.14"
@@ -26,7 +26,9 @@ classifiers = [
 ]
 dependencies = [
   "h5py>=3.12,<4",
+  "hdmf>=6.2,<7",
   "ndx-fiber-photometry>=0.2.3,<0.3",
+  "ndx-ophys-devices>=0.3.1,<0.4",
   "nwbinspector>=0.6,<1",
   "numpy>=2.0,<3",
   "platformdirs>=4.3,<5",

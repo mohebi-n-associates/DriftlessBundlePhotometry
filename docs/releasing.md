@@ -30,7 +30,9 @@ provenance attestations; it does not use a password or repository secret.
 ## Prepare and publish a release
 
 1. Choose the version and update `pyproject.toml`, the README version badge, and any
-   exact-version regression assertions.
+   exact-version regression assertions. The NWB stack is pinned in
+   `constraints/nwb-stack.txt`, which CI and the release workflow apply to every install
+   (`PIP_CONSTRAINT`). Change those pins only deliberately, with the full suite passing.
 2. Move completed changelog entries from `Unreleased` into a dated version section,
    then leave a new empty `Unreleased` section.
 3. Run the local gates:

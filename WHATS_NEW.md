@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.43 - 2026-12-11
+
+### Changed
+
+- **Every build uses the exact NWB software combination DBF is tested with.** The
+  libraries that write NWB files (PyNWB, HDMF, the fiber-photometry extension, and NWB
+  Inspector) were allowed to float within version ranges. Two of them were not listed
+  at all, so CI, a release, and the Windows installer could each use a different
+  combination. `constraints/nwb-stack.txt` now pins the tested versions, and CI, the
+  release builds, and the installer all install with it. The developer install
+  instructions use it too.
+
 ## 0.4.42 - 2026-12-11
 
 ### Added

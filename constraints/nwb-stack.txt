@@ -1,0 +1,9 @@
+# The exact NWB stack DBF's test suite, CI, and releases are verified with.
+# CI, the release builds, and the Windows installer install with these pins
+# (PIP_CONSTRAINT), so every NWB file is written by this combination. Update the pins
+# deliberately, run the full suite, and record the change in WHATS_NEW.md.
+pynwb==4.2.0
+hdmf==6.2.0
+ndx-fiber-photometry==0.2.4
+ndx-ophys-devices==0.3.1
+nwbinspector==0.7.2

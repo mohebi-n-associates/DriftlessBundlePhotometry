@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.42** · [What's new](WHATS_NEW.md)
+**Version 0.4.43** · [What's new](WHATS_NEW.md)
 
 ## Before long recordings: prepare the acquisition PC
 
@@ -251,8 +251,12 @@ environment self-contained with:
 ```bash
 conda env config vars set -n dbf PYTHONNOUSERSITE=1
 conda activate dbf
-python -m pip install -e ".[dev,release,rwd,power-meter]"
+python -m pip install -e ".[dev,release,rwd,power-meter]" -c constraints/nwb-stack.txt
 ```
+
+`constraints/nwb-stack.txt` pins the exact PyNWB, HDMF, NDX, and NWB Inspector versions
+that CI, the releases, and the Windows installer use, so NWB files are always written
+by the tested combination.
 
 After pulling dependency changes, synchronize the existing environment with:
 

@@ -10,6 +10,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Every install, including the wheel smoke tests' own environments, uses the exact
+  # NWB stack the suite is verified with.
+  PIP_CONSTRAINT: ${{ github.workspace }}/constraints/nwb-stack.txt
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -55,7 +60,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - name: Install exact project constraints
+      - name: Install with the pinned NWB stack
         run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
       - name: Run full test suite
         # A test stuck for 5 minutes dumps every thread's stack, naming where it hangs.
