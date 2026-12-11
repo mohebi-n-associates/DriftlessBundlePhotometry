@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.28 - 2026-12-11
+
+### Fixed
+
+- **A recording in progress can no longer be "recovered" from under itself.** Nothing
+  marked a recovery copy as still in use, so a second copy of DBF, or `dbf
+  --recover-spool`, listed a running recording as interrupted. Recovering it saved
+  part of the recording and deleted the copy while DBF was still writing to it, and
+  the rest of the recording was lost. A recording now holds a lock on its recovery copy
+  until it stops; such copies are not listed for recovery, and recovering or removing
+  one is refused with "still being written by DBF". The lock is released automatically
+  if DBF crashes, so a crashed recording can still be recovered.
+
 ## 0.4.27 - 2026-12-11
 
 ### Fixed

@@ -257,3 +257,33 @@ def test_a_spool_from_a_session_folder_recovers_into_animal_date_folders(tmp_pat
     assert recovered.nwb.path.parent == tmp_path / "animal-01" / date / "Photometry"
     assert len(list(recovered.nwb.path.parent.glob("*_session_log.txt"))) == 1
     assert not list(old_folder.rglob("*.nwb"))
+
+
+def test_a_spool_still_being_recorded_is_neither_listed_nor_recovered(tmp_path: Path) -> None:
+    from driftless_photometry.storage import (
+        SessionSpool,
+        SpoolError,
+        discover_session_spools,
+        recover_session_spool,
+        remove_session_spool,
+        spool_in_use,
+    )
+
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=2)
+    _submit_frames(spool, 4)
+    try:
+        # Before 0.4.28 another DBF or `--recover-spool` would finalize this partial
+        # recording and delete the spool under the running writer.
+        assert spool_in_use(spool.path)
+        assert discover_session_spools(tmp_path) == ()
+        with pytest.raises(SpoolError, match="still being written"):
+            recover_session_spool(spool.path)
+        with pytest.raises(SpoolError, match="still being recorded"):
+            remove_session_spool(spool.path)
+        assert spool.path.is_dir()
+    finally:
+        spool.close(complete=False)
+
+    assert not spool_in_use(spool.path)
+    assert [inspection.path for inspection in discover_session_spools(tmp_path)] == [spool.path]
