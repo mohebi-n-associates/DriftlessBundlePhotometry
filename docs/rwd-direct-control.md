@@ -224,6 +224,14 @@ across runs.
   its first trigger. This older relative-delay check runs through 50 Hz, in addition
   to the causal first-arrival bound at every rate.
 
+**Nothing from a run is recorded until its first slot is proven.** Where a missed
+first trigger would change a camera's wavelength (camera 1 with 410 + 470 nm or with
+all three LEDs), that camera's first frame is held until its second frame has passed
+the checks above. With all three LEDs, camera 1's 1-2-1-2 slot spacing puts the
+second frame off the grid after a missed first trigger, so the run breaks with the
+mislabelled frame still held and discarded. Before 0.4.9 that first frame was
+recorded at once, as valid 410 nm data, one frame before the break was seen.
+
 **On a break,** the rig:
 
 1. stops the sequencer;
