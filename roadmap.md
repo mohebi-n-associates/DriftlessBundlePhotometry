@@ -9,7 +9,7 @@ only when its exit criteria are supported by automated tests and, where required
 physical measurements. Simulator results never count as physical hardware
 validation.
 
-**Current baseline:** 0.4.47
+**Current baseline:** 0.4.48
 
 **Last updated:** 2026-12-11
 
@@ -69,6 +69,13 @@ operator recovery controls. Their automated evidence does not close hardware gat
   with session length. Exit: measure peak RSS through acquisition, finalization,
   validation, and interrupted-promotion recovery for a representative long recording
   with 9 ROIs; enforce a documented memory budget and retain exact counts/content.
+  Measured 2026-12-11 (simulated trace-only spool, 9 ROIs, macOS, fresh process):
+  loading holds about 430 B per frame and the finalizer's peak RSS grows by about
+  1.6 kB per frame, about 2 GB for 3 h at 120 Hz but about 14 GB for a 24 h
+  manual-stop session. A forced garbage collection between ROI files cut this by about
+  17 %, but it runs on the worker thread, where collecting Qt objects deadlocks
+  (`gui.gc_thread`), so it was withdrawn. The streaming finalizer is still needed for
+  day-long recordings.
 - **Hardware required, RWD reliability:** revalidate the causal first-arrival bound
   at the supported rates and under USB contention; deliberately lose the first
   frame/trigger. Exercise a failed off acknowledgement, sparse TTL stop, cancellation
@@ -136,7 +143,7 @@ acquisition and time base feeding them have passed integrated validation.
 | 5 | One-clock, end-to-end Windows acquisition rig | Planned | Phases 3 and 4 |
 | 6 | Hardware-backed calibration and recording workflow | Planned | Phase 5 |
 | 7 | Reproducible derived analysis and QC | Planned | Phases 5 and 6 |
-| 8 | Installable, documented, release-quality product | Planned | All earlier gates |
+| 8 | Installable, documented, release-quality product | In progress | All earlier gates |
 
 ## Phase 0 — 0.1.5 software baseline
 
@@ -218,7 +225,9 @@ system before connecting it to physical devices.
    - Run lint, formatting, unit tests, NWB validation, and wheel installation on
      Windows and macOS.
    - Exercise supported Python 3.11–3.13 versions and the exact bounded
-     PyNWB/HDMF/NDX combination.
+     PyNWB/HDMF/NDX combination. The combination was only bounded, not pinned, until
+     0.4.43; since then `constraints/nwb-stack.txt` names the tested set, and CI, the
+     release builds, and the installer install with it.
    - Add a clean-wheel smoke test for `dbf --version`, headless acquisition, GUI
      import, and packaged logo availability.
 
@@ -243,7 +252,8 @@ system before connecting it to physical devices.
    - Preserve host receipt time and extracted saturation metrics as provenance/QC
      rather than calculating them and then dropping them during finalization.
 
-4. **Configuration and provenance — runtime provenance implemented; migration pending**
+4. **Configuration and provenance — implemented** (settings v1 and v2 migrate to v3 with
+   explicit warnings; runtime provenance in every NWB)
    - Maintain the implemented versioned v1 on-disk session configuration format and
      its complete save, load, default, and NWB restoration workflows.
    - Add explicit migration or rejection rules when a future configuration format is
@@ -282,7 +292,7 @@ system before connecting it to physical devices.
 
 ## Phase 2 — Replay, simulator workflow, and physical-integration harness
 
-**Status: Planned; depends on Phase 1**
+**Status: Next; Phase 1 is complete**
 
 ### Goal
 
@@ -761,10 +771,12 @@ replay, analysis, and GUI-demo support.
 
 ### Deliverables
 
-1. **Distribution — automated in 0.2.1; publisher registration/approval pending**
+1. **Distribution — automated in 0.2.1; publishing since 0.2.1; reviewer gate open**
    - Publish `driftless-bundle-photometry` under the full PyPI name using trusted
-     publishing and attestations. The workflow is implemented; the repository owner
-     must register the `pypi` trusted publisher before its first run.
+     publishing and attestations. Trusted publishing is registered and in use. Since
+     0.4.17 nothing is built or published unless the full CI passes on the release
+     tag. Still the owner's to do: require a reviewer on the `pypi` environment and
+     protect `v*` tags (repository settings).
    - Keep `dbf` as the short command and Conda environment name.
    - Build wheel and source distribution from the release tag, install and exercise
      the wheel outside the source tree, and validate both artifacts before publishing

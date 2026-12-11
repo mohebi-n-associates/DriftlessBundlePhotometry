@@ -8,6 +8,20 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.48 - 2026-12-11
+
+### Changed
+
+- **Roadmap brought up to date.** Phase statuses now agree between the summary table
+  and each phase's section:
+  - Phase 2 is next.
+  - Phase 8, release engineering, is in progress.
+  - Phase 1's settings migration and pinned NWB stack are recorded as done.
+
+  Publishing is recorded as working, with the remaining owner settings (a required
+  reviewer for PyPI, protected release tags) listed. The storage-scale item now holds
+  the measured memory use of saving long recordings.
+
 ## 0.4.47 - 2026-12-11
 
 ### Changed
