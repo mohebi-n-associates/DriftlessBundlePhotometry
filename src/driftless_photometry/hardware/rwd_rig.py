@@ -561,7 +561,12 @@ class _RWDSession:
                 self._event(
                     "rwd_camera_diagnostics",
                     f"{diagnostics.delivered} frame(s) delivered, {diagnostics.incomplete} "
-                    f"incomplete, {diagnostics.queue_overflows} lost to a full host queue",
+                    f"incomplete, {diagnostics.queue_overflows} lost to a full host queue"
+                    + (
+                        f", {diagnostics.unreadable} unreadable"
+                        if getattr(diagnostics, "unreadable", 0)
+                        else ""
+                    ),
                 )
             self._close_open_invalid(self._session_now_s() + self._period_s)
             self._release_edges(final=True)
