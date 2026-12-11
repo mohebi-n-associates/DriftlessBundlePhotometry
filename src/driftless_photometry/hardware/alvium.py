@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import queue
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -25,14 +26,21 @@ import numpy as np
 from numpy.typing import NDArray
 
 RWD_CAMERA_USER_IDS = ("1", "2")
+# Every feature DBF changes, in the order to put them back: the selector first, values
+# before the automatic modes that would lock them, and the trigger mode last.
 _RESTORED_FEATURES = (
-    "TriggerMode",
+    "TriggerSelector",
     "TriggerSource",
     "TriggerActivation",
     "PixelFormat",
+    "ExposureMode",
     "ExposureTime",
+    "ExposureAuto",
     "Gain",
+    "GainAuto",
+    "AcquisitionFrameRateEnable",
     "ReverseX",
+    "TriggerMode",
 )
 
 
@@ -75,6 +83,8 @@ class AlviumCameraDiagnostics:
     delivered: int
     incomplete: int
     queue_overflows: int
+    unreadable: int = 0
+    """Complete frames whose ID, timestamp, or pixels could not be read."""
 
 
 def _is_usb3_vision(camera: Any) -> bool:
@@ -133,13 +143,19 @@ class AlviumTriggeredCameras:
         self._cameras: dict[str, Any] = {}
         self._originals: dict[str, dict[str, Any]] = {}
         self._streaming: list[Any] = []
+        # The two cameras' frame callbacks run on separate VmbPy threads.
+        self._counter_lock = threading.Lock()
         self._delivered = 0
         self._incomplete = 0
         self._overflows = 0
+        self._unreadable = 0
 
     @property
     def diagnostics(self) -> AlviumCameraDiagnostics:
-        return AlviumCameraDiagnostics(self._delivered, self._incomplete, self._overflows)
+        with self._counter_lock:
+            return AlviumCameraDiagnostics(
+                self._delivered, self._incomplete, self._overflows, self._unreadable
+            )
 
     def __enter__(self) -> AlviumTriggeredCameras:
         self._vmbpy = self._loader()
@@ -232,7 +248,15 @@ class AlviumTriggeredCameras:
                 user_id = str(camera.get_feature_by_name("DeviceUserID").get())
             except Exception:
                 user_id = ""
-            if user_id in self._user_ids and user_id not in found:
+            if user_id in self._user_ids and user_id in found:
+                camera.__exit__(None, None, None)
+                # Each camera's ID decides which wavelengths it images; two with one ID
+                # would make that identity a guess.
+                raise AlviumSDKUnavailable(
+                    f"two cameras have DeviceUserID {user_id}; give each RWD camera its own "
+                    "ID (1 or 2) in Vimba X Viewer"
+                )
+            if user_id in self._user_ids:
                 found[user_id] = camera
             else:
                 camera.__exit__(None, None, None)
@@ -269,25 +293,36 @@ class AlviumTriggeredCameras:
         def handler(camera: Any, _stream: Any, frame: Any) -> None:
             try:
                 if frame.get_status() != complete:
-                    self._incomplete += 1
+                    with self._counter_lock:
+                        self._incomplete += 1
                     return
-                # Copy into a fresh array: VmbPy's dtype carries its frame buffer as
-                # metadata, which np.array(..., dtype=np.uint16) would keep.
-                pixels = frame.as_numpy_ndarray()[..., 0]
-                image = np.empty(pixels.shape, dtype=np.uint16)
-                image[...] = pixels
-                record = AlviumFrame(
-                    user_id,
-                    int(frame.get_id()),
-                    int(frame.get_timestamp()),
-                    image,
-                    self._clock(),
-                )
+                try:
+                    # Copy into a fresh array: VmbPy's dtype carries its frame buffer as
+                    # metadata, which np.array(..., dtype=np.uint16) would keep.
+                    pixels = frame.as_numpy_ndarray()[..., 0]
+                    image = np.empty(pixels.shape, dtype=np.uint16)
+                    image[...] = pixels
+                    record = AlviumFrame(
+                        user_id,
+                        int(frame.get_id()),
+                        int(frame.get_timestamp()),
+                        image,
+                        self._clock(),
+                    )
+                except Exception:
+                    # Lost like an incomplete frame; the frame-ID gap restarts the run,
+                    # and this count says why.
+                    with self._counter_lock:
+                        self._unreadable += 1
+                    return
                 try:
                     self._frames.put_nowait(record)
-                    self._delivered += 1
                 except queue.Full:
-                    self._overflows += 1
+                    with self._counter_lock:
+                        self._overflows += 1
+                else:
+                    with self._counter_lock:
+                        self._delivered += 1
             finally:
                 camera.queue_frame(frame)
 

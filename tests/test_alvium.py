@@ -287,3 +287,44 @@ def test_each_camera_is_opened_with_its_own_gain() -> None:
         assert (green.values["Gain"], red.values["Gain"]) == (12.0, 5.0)
         cameras.set_gain(1.0)
         assert (green.values["Gain"], red.values["Gain"]) == (1.0, 1.0)
+
+
+def test_unreadable_frames_are_counted_and_requeued() -> None:
+    green, red = FakeCamera("1"), FakeCamera("2")
+    broken = FakeFrame(4)
+    broken.get_id = lambda: None  # int(None) raises inside the callback
+    with _cameras(FakeSystem([green, red])) as cameras:
+        green.emit(broken)
+        green.emit(FakeFrame(5))
+        assert cameras.diagnostics == AlviumCameraDiagnostics(1, 0, 0, 1)
+        assert cameras.get(0.01).frame_id == 5
+    assert green.requeued == [broken, green.requeued[1]]
+
+
+def test_every_changed_feature_is_restored_on_close() -> None:
+    green, red = FakeCamera("1"), FakeCamera("2")
+    for camera in (green, red):
+        camera.values.update(
+            TriggerSelector="AcquisitionStart",
+            ExposureAuto="Continuous",
+            GainAuto="Continuous",
+            ExposureMode="TriggerWidth",
+            AcquisitionFrameRateEnable=True,
+        )
+    with _cameras(FakeSystem([green, red])):
+        assert green.values["ExposureAuto"] == "Off"
+    for camera in (green, red):
+        assert camera.values["TriggerSelector"] == "AcquisitionStart"
+        assert camera.values["ExposureAuto"] == "Continuous"
+        assert camera.values["GainAuto"] == "Continuous"
+        assert camera.values["ExposureMode"] == "TriggerWidth"
+        assert camera.values["AcquisitionFrameRateEnable"] is True
+        assert camera.history[-1] == ("TriggerMode", "Off")  # the trigger mode goes last
+
+
+def test_two_cameras_with_one_device_user_id_are_refused() -> None:
+    first, second, red = FakeCamera("1"), FakeCamera("1"), FakeCamera("2")
+    system = FakeSystem([first, second, red])
+    with pytest.raises(AlviumSDKUnavailable, match="two cameras have DeviceUserID 1"):
+        _cameras(system).__enter__()
+    assert not first.open and not second.open and not red.open

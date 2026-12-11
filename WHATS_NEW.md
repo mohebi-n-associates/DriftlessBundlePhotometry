@@ -8,6 +8,22 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.27 - 2026-12-11
+
+### Fixed
+
+- **RWD cameras: clearer diagnostics, and settings fully put back.**
+  - Two cameras set to the same camera number (DeviceUserID) are now refused with
+    "two cameras have DeviceUserID 1". The number decides which wavelengths a camera
+    images, so a duplicate made that a guess; the extra camera was closed without a word.
+  - A frame the camera delivered but DBF could not read is now counted as "unreadable"
+    in the end-of-session camera summary, instead of disappearing.
+  - On closing, the cameras' trigger selector, automatic exposure and gain, exposure
+    mode, and frame-rate setting are restored too, not only the trigger, format,
+    exposure, gain, and mirroring. Other software then finds the cameras as it left
+    them.
+  - The frame counts are kept correctly when both cameras report at once.
+
 ## 0.4.26 - 2026-12-11
 
 ### Fixed
