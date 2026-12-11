@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.47 - 2026-12-11
+
+### Changed
+
+- **The Windows app and installer are checked on every change, not only at release.**
+  Pull requests and changes to `main` now build the self-contained Windows app, run it,
+  build the installer, and install it over the latest published release. The check
+  confirms that exactly one copy of DBF remains after the upgrade (the 0.4.5 fix), that
+  the upgraded app starts, and that it uninstalls cleanly. Problems such as a missing
+  module in the frozen app now show up before a release is attempted.
+
 ## 0.4.46 - 2026-12-11
 
 ### Fixed
