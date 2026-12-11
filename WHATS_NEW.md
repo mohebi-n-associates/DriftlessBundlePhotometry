@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.38 - 2026-12-11
+
+### Fixed
+
+- **Custom controller link (simulator-only for now): a damaged message no longer loses
+  its neighbours.** When one line from the timing controller was damaged, every good
+  message read just before it was thrown away, and the next good one could be left
+  unread. The final stop report, for example, could be lost. Damaged lines are now
+  reported one by one, in order with the good messages around them. Noise before a
+  message, such as a controller starting up, is skipped. This hardware path is not
+  yet used by any recording.
+
 ## 0.4.37 - 2026-12-11
 
 ### Fixed

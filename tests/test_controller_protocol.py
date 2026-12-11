@@ -1,4 +1,5 @@
 import sys
+import zlib
 
 import pytest
 
@@ -6,6 +7,7 @@ from driftless_photometry.hardware import (
     ControllerLifecycleGuard,
     ControllerMessage,
     ControllerState,
+    MalformedControllerLine,
     MessageStreamDecoder,
     MessageType,
     ProtocolError,
@@ -38,11 +40,37 @@ def test_protocol_rejects_corruption_and_unknown_version() -> None:
     with pytest.raises(ProtocolError, match="checksum mismatch"):
         decode_message(bytes(encoded))
 
-    wrong_version = encode_message(_message(MessageType.READY)).replace(
-        b'"version":1', b'"version":2'
-    )
-    with pytest.raises(ProtocolError, match="checksum mismatch"):
+    # Re-sign the edited body so the version check itself is reached (before 0.4.38
+    # this test stopped at the checksum and never exercised it).
+    body = encode_message(_message(MessageType.READY))[len(b"DBP1|") : -10]
+    body = body.replace(b'"version":1', b'"version":2')
+    wrong_version = b"DBP1|" + body + f"|{zlib.crc32(body) & 0xFFFFFFFF:08X}".encode() + b"\n"
+    with pytest.raises(ProtocolError, match="unsupported controller protocol version: 2"):
         decode_message(wrong_version)
+
+
+def test_decoder_keeps_good_messages_around_a_corrupt_line_and_never_raises() -> None:
+    first, third = _message(MessageType.EXPOSURE, 1), _message(MessageType.EXPOSURE, 3)
+    corrupt = bytearray(encode_message(_message(MessageType.EXPOSURE, 2)))
+    corrupt[12] ^= 1
+    decoder = MessageStreamDecoder()
+
+    results = decoder.feed(encode_message(first) + bytes(corrupt) + encode_message(third))
+
+    assert results[0] == first and results[2] == third  # seq 1 was lost before 0.4.38
+    assert isinstance(results[1], MalformedControllerLine)
+    assert "checksum mismatch" in results[1].reason
+
+
+def test_decoder_skips_noise_before_a_line_and_bounds_its_buffer() -> None:
+    decoder = MessageStreamDecoder()
+    message = _message(MessageType.READY)
+    assert decoder.feed(b"\x00boot garbage" + encode_message(message)) == (message,)
+
+    results = decoder.feed(b"\n" + b"x" * 20_000)  # a newline, then an endless line
+    assert isinstance(results[-1], MalformedControllerLine)
+    assert "maximum length" in results[-1].reason
+    assert decoder.feed(encode_message(message)) == (message,)
 
 
 def test_controller_lifecycle_guard_defaults_to_safe_led_state() -> None:

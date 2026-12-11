@@ -50,6 +50,14 @@ class ControllerMessage:
             raise ValueError("message sequence must be non-negative")
 
 
+@dataclass(frozen=True, slots=True)
+class MalformedControllerLine:
+    """A received line that failed framing, checksum, or schema validation."""
+
+    raw: bytes
+    reason: str
+
+
 def encode_message(message: ControllerMessage) -> bytes:
     """Encode one canonical UTF-8 JSON message with a CRC32 and newline delimiter."""
 
@@ -85,7 +93,8 @@ def decode_message(line: bytes) -> ControllerMessage:
         raise ProtocolError("controller message checksum mismatch")
     try:
         document = json.loads(body)
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
+        # ValueError also covers integers beyond Python's digit limit.
         raise ProtocolError("controller message is not valid UTF-8 JSON") from error
     if not isinstance(document, dict) or set(document) != {
         "payload",
@@ -110,26 +119,43 @@ def decode_message(line: bytes) -> ControllerMessage:
 
 
 class MessageStreamDecoder:
-    """Incrementally decode fragmented serial input without unbounded buffering."""
+    """Incrementally decode fragmented serial input without unbounded buffering.
+
+    ``feed`` never raises: every complete line comes back in order, either as a
+    ``ControllerMessage`` or as a ``MalformedControllerLine`` for the caller to count
+    and record. Raising on a bad line lost every valid message decoded before it in the
+    same read. Noise before a line (a controller booting, say) is skipped by decoding
+    from the line's last protocol prefix.
+    """
 
     def __init__(self) -> None:
         self._buffer = bytearray()
 
-    def feed(self, data: bytes) -> tuple[ControllerMessage, ...]:
+    def feed(self, data: bytes) -> tuple[ControllerMessage | MalformedControllerLine, ...]:
         self._buffer.extend(data)
-        if len(self._buffer) > _MAX_LINE_BYTES and b"\n" not in self._buffer:
-            self._buffer.clear()
-            raise ProtocolError("unterminated controller message exceeds maximum length")
-        messages: list[ControllerMessage] = []
+        results: list[ControllerMessage | MalformedControllerLine] = []
         while True:
             delimiter = self._buffer.find(b"\n")
             if delimiter < 0:
                 break
             line = bytes(self._buffer[: delimiter + 1])
             del self._buffer[: delimiter + 1]
-            if line.strip():
-                messages.append(decode_message(line))
-        return tuple(messages)
+            if not line.strip():
+                continue
+            start = line.rfind(_PREFIX)
+            try:
+                results.append(decode_message(line[max(start, 0) :]))
+            except ProtocolError as error:
+                results.append(MalformedControllerLine(line[:256], str(error)))
+        if len(self._buffer) > _MAX_LINE_BYTES:
+            results.append(
+                MalformedControllerLine(
+                    bytes(self._buffer[:256]),
+                    "unterminated controller message exceeds maximum length",
+                )
+            )
+            self._buffer.clear()
+        return tuple(results)
 
 
 class ControllerLifecycleGuard:
