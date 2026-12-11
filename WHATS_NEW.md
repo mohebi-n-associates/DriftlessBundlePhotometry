@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.30 - 2026-12-11
+
+### Fixed
+
+- **Recordings whose invalid spans all start at the same moment can be saved.** If
+  every invalid span of a recording started at the same instant (for example two
+  damaged controller messages read together), the NWB checker rejected the files and
+  neither saving nor recovery could complete. That check is meant for placeholder start
+  times, not for real spans that happen to coincide, so DBF no longer applies it. Found
+  while fixing the salvage recovery in 0.4.29.
+
 ## 0.4.29 - 2026-12-11
 
 ### Added

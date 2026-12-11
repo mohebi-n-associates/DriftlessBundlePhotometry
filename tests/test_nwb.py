@@ -316,6 +316,22 @@ def test_animal_ids_differing_only_in_letter_case_are_refused(tmp_path: Path) ->
         SessionConfig.model_validate(payload)
 
 
+def test_invalid_spans_that_all_start_together_can_be_saved(tmp_path: Path) -> None:
+    from driftless_photometry.domain import InvalidTimeInterval
+
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    reason, source = "malformed RWD controller frame", "malformed_controller_stream"
+    data.invalid_times[:] = [
+        InvalidTimeInterval(0.2, 0.25, reason, source),
+        InvalidTimeInterval(0.2, 0.25, reason, source),
+    ]
+
+    reports = write_session_nwbs(config, data, calibration_image=frames[0])
+
+    with NWBHDF5IO(reports[0].path, mode="r", load_namespaces=True) as io:
+        assert len(io.read().intervals["invalid_times"]) == 2
+
+
 def test_nwb_without_raw_frames_retains_frame_provenance(tmp_path: Path) -> None:
     config, data, frames = _golden_data(tmp_path, raw_capture=False)
     wavelength_images = {
