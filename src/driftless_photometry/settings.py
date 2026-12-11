@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import os
 import sys
@@ -354,7 +355,9 @@ def _legacy_configuration_from_nwbs(source: Path) -> tuple[SessionConfig, list[s
     # <fiber>. Siblings are found by the session part, and kept only when the session
     # recorded inside them matches the selected file's, which is read first.
     prefix = source.stem.split("__", 1)[0]
-    siblings = sorted(path for path in source.parent.glob(f"{prefix}__*.nwb") if path != source)
+    # Escape the session ID: "[", "]", and "*" in it would otherwise be glob patterns.
+    pattern = f"{glob.escape(prefix)}__*.nwb"
+    siblings = sorted(path for path in source.parent.glob(pattern) if path != source)
     candidates = [source, *siblings]
 
     rois: list[ROIConfig] = []

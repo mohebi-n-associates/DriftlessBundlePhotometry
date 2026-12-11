@@ -526,8 +526,8 @@ class AcquisitionEngine:
         recording, such as a patch-cord bleach; they are logged at session time 0.
         """
 
-        if duration_s <= 0:
-            raise ValueError("duration_s must be positive")
+        if not (math.isfinite(duration_s) and duration_s > 0):
+            raise ValueError("duration_s must be a positive finite number")
         if not self._run_lock.acquire(blocking=False):
             raise RuntimeError("an acquisition is already running")
         spool: SessionSpool | None = None

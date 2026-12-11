@@ -143,3 +143,33 @@ def test_cli_realtime_needs_headless(monkeypatch) -> None:
     monkeypatch.setattr(app, "run_gui", lambda **kwargs: pytest.fail("GUI opened"))
     with pytest.raises(SystemExit, match="2"):
         main(["--realtime"])
+
+
+@pytest.mark.parametrize(
+    "argv, message",
+    [
+        (["--headless", "--duration", "-1"], "--duration must be a positive"),
+        (["--headless", "--duration", "nan"], "--duration must be a positive"),
+        (["--inspect-spools", "no/such/folder"], "--inspect-spools needs an existing folder"),
+        (["--recover-spool", "no/such.photometry-spool"], "--recover-spool needs an existing"),
+    ],
+)
+def test_cli_reports_bad_input_as_a_usage_error_not_a_traceback(
+    argv, message, capsys, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SystemExit, match="2"):
+        main(argv)
+    assert message in capsys.readouterr().err
+
+
+def test_bench_record_overrides_are_validated(tmp_path: Path) -> None:
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.settings import export_settings
+
+    settings = tmp_path / "rig.json"
+    export_settings(settings, demo_config(tmp_path, system="rwd"))
+
+    # 200 000 s is beyond the 24 h limit; the snapshot could not be re-imported before.
+    with pytest.raises(SystemExit, match="settings are not valid"):
+        main(["--bench-record", str(settings), "--duration", "200000"])
