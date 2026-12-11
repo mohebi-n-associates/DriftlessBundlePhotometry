@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.31** · [What's new](WHATS_NEW.md)
+**Version 0.4.32** · [What's new](WHATS_NEW.md)
 
 ## Before long recordings: prepare the acquisition PC
 
@@ -280,6 +280,17 @@ environment are `dbf`, and Python imports use `driftless_photometry`. The long
 `driftless-photometry` command remains available. On macOS, use Conda or PyPI for the
 simulator, replay, NWB, analysis, and GUI-demo paths; RWD hardware is Windows-only.
 
+### Updates
+
+A few seconds after it opens, DBF asks PyPI whether a newer release exists. The check
+runs in the background and sends nothing about you, the PC, or any recording. If an
+update is available, a notice names it and offers **Open download page** (the Windows
+installer is on the GitHub release). Tick **Don't check for updates when DBF starts**
+to stop the startup check. **Check for updates…** (in the **Configuration** box) checks
+at any time, always answers, and has the same box to switch the startup check back
+on. An offline PC simply sees no notice. Demo mode never checks. Do not update during a
+recording.
+
 ### Where DBF keeps its files
 
 - **Recordings:** the **Output root** on the Acquire tab (choose it with **Browse…** and
@@ -288,7 +299,8 @@ simulator, replay, NWB, analysis, and GUI-demo paths; RWD hardware is Windows-on
   with the session's log, settings, and ROI maps beside them. A blank animal ID is
   saved as `NA`. Dates and times are the recording's local start.
 - **Settings:** `Documents\Driftless Bundle Photometry` holds `default_settings.json`
-  (**Set as default**), `ui_preferences.json` (theme), and `logs\dbf-errors.log`.
+  (**Set as default**), `ui_preferences.json` (theme and the startup update check),
+  and `logs\dbf-errors.log`.
 
 ## Running developer workflows
 

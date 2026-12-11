@@ -8,6 +8,24 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.32 - 2026-12-11
+
+### Added
+
+- **DBF tells you when a newer version is available.** A few seconds after DBF opens,
+  it checks in the background whether a newer release has been published. If so, a
+  notice gives the new version number and an **Open download page** button for the
+  Windows installer, and the version badge in the header shows "update X.Y.Z".
+  - Tick **Don't check for updates when DBF starts** in that notice to stop the
+    startup check.
+  - **Check for updates…** in the **Configuration** box checks at any time and always
+    says the result: up to date, newer version available, or could not check. Its
+    notice has the same box, so the startup check can be switched back on there.
+  - The check only asks PyPI for the list of released versions; nothing about you, the
+    PC, or your recordings is sent.
+  - An offline PC sees nothing at startup, a notice that arrives during a recording
+    only shows in the status bar, and demo mode never checks.
+
 ## 0.4.31 - 2026-12-11
 
 ### Fixed
