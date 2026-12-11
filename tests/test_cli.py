@@ -173,3 +173,30 @@ def test_bench_record_overrides_are_validated(tmp_path: Path) -> None:
     # 200 000 s is beyond the 24 h limit; the snapshot could not be re-imported before.
     with pytest.raises(SystemExit, match="settings are not valid"):
         main(["--bench-record", str(settings), "--duration", "200000"])
+
+
+def test_inspect_spools_lists_a_damaged_spool_without_hiding_the_others(
+    tmp_path: Path, capsys
+) -> None:
+    import json
+
+    from test_recovery import _submit_frames
+
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.storage import SessionSpool
+
+    spools = []
+    for name in ("good", "bad"):
+        config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+        spool = SessionSpool(config.model_copy(update={"session_id": f"{name}-spool"}))
+        _submit_frames(spool, 4)
+        spool.close(complete=False)
+        spools.append(spool.path)
+    (spools[1] / "manifest.json").write_text("{broken", encoding="utf-8")
+
+    assert main(["--inspect-spools", str(tmp_path)]) == 0
+
+    listed = json.loads(capsys.readouterr().out)
+    errors = [item for item in listed if "error" in item]
+    assert [item["path"] for item in errors] == [str(spools[1])]
+    assert [item["path"] for item in listed if "frames" in item] == [str(spools[0])]

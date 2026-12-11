@@ -369,7 +369,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps(decoded.summary(), indent=2))
         return 0
     if args.inspect_spools is not None:
-        inspections = discover_session_spools(args.inspect_spools)
+        unreadable: list[tuple[Path, Exception]] = []
+        inspections = discover_session_spools(
+            args.inspect_spools, on_error=lambda path, error: unreadable.append((path, error))
+        )
         legacy = sorted(
             child
             for child in args.inspect_spools.iterdir()
@@ -392,7 +395,11 @@ def main(argv: Sequence[str] | None = None) -> int:
                     }
                     for item in inspections
                 ]
-                + [{"path": str(path), "unsupported": LEGACY_RWD_SPOOL_NOTICE} for path in legacy],
+                + [{"path": str(path), "unsupported": LEGACY_RWD_SPOOL_NOTICE} for path in legacy]
+                + [
+                    {"path": str(path), "error": f"{type(error).__name__}: {error}"}
+                    for path, error in unreadable
+                ],
                 indent=2,
             )
         )

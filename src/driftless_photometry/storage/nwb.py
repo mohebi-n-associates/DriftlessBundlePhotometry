@@ -1736,6 +1736,13 @@ def write_session_nwbs(
             )
         )
     for report, (_, partial_path) in zip(reports, paths, strict=True):
+        if report.path.exists():
+            # Appeared while the set was written and checked; os.replace would overwrite
+            # it. The validated partial stays for recovery to resume.
+            raise FileExistsError(
+                f"ROI output appeared while saving: {report.path}; the validated file is "
+                f"kept as {partial_path}"
+            )
         _durable_replace(partial_path, report.path)
     if on_progress is not None:
         on_progress(

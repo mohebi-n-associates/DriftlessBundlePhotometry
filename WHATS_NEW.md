@@ -8,6 +8,20 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.59 - 2026-12-11
+
+### Fixed
+
+- **`dbf --inspect-spools` lists every recovery copy, even if one is damaged.** One
+  unreadable recovery copy stopped the listing with an error, hiding the others. Now
+  each damaged copy is listed with its error, beside the readable ones.
+- **Saving never overwrites a file that appears during saving.** DBF checks for
+  existing files before saving. If another program created a file with the same name
+  while the NWB files were being written and checked, the final rename replaced it.
+  DBF now stops instead and keeps its own validated file for recovery.
+- **Each NWB file records the HDF5 library version.** The software versions stored in
+  each file now include h5py and the HDF5 library that wrote the file.
+
 ## 0.4.58 - 2026-12-11
 
 ### Fixed

@@ -479,3 +479,32 @@ def test_simulator_recordings_are_marked_simulated_not_a_thorlabs_camera(tmp_pat
         assert "Thorlabs" not in model.manufacturer
         assert nwb.data_collection.startswith("SIMULATED")
         assert "simulated" in list(nwb.keywords[:])
+
+
+def test_promotion_never_overwrites_a_file_that_appeared_while_saving(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from driftless_photometry.storage import nwb as nwb_module
+
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    real_write = nwb_module._write_roi_partial_nwb
+    appeared: list[Path] = []
+
+    def write_then_collide(*args, **kwargs):
+        report = real_write(*args, **kwargs)
+        if not appeared:  # another program saves a file under the first ROI's name
+            report.path.write_bytes(b"someone else's data")
+            appeared.append(report.path)
+        return report
+
+    monkeypatch.setattr(nwb_module, "_write_roi_partial_nwb", write_then_collide)
+    with pytest.raises(FileExistsError, match="appeared while saving"):
+        write_session_nwbs(config, data, calibration_image=frames[0])
+    assert appeared[0].read_bytes() == b"someone else's data"
+
+
+def test_runtime_provenance_names_the_hdf5_library() -> None:
+    from driftless_photometry.provenance import capture_runtime_provenance
+
+    versions = dict(capture_runtime_provenance(adapter_name="test").dependencies)
+    assert "h5py" in versions and versions["HDF5"].count(".") == 2
