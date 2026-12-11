@@ -93,3 +93,19 @@ def test_transport_delivers_a_damaged_line_and_its_neighbours() -> None:
     assert isinstance(results[0], MalformedControllerLine)
     assert results[1] == stop  # before 0.4.38 the final STOP report could be stranded
     assert transport.read_available() == ()
+
+
+def test_a_failed_hello_releases_the_port() -> None:
+    import pytest
+
+    class ShortWrites(_FakeSerial):
+        def write(self, data: bytes) -> int:
+            return len(data) - 1
+
+    fake = ShortWrites()
+    transport = SerialControllerTransport("COM7", serial_factory=_factory(fake))
+
+    with pytest.raises(OSError, match="short controller serial write"):
+        transport.open()
+
+    assert not fake.is_open and not transport.is_open  # held the COM port before 0.4.39

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import importlib
+import math
 from collections.abc import Callable
 from types import ModuleType
 from typing import Any, Protocol
@@ -42,6 +43,10 @@ def load_pyvisa() -> ModuleType:
         ) from error
 
 
+_SCPI_INVALID_W = 1e30
+"""At or above this, a reading is SCPI's over-range or not-a-number code (9.91E+37)."""
+
+
 class ThorlabsPowerMeter:
     """The first Thorlabs PM100-family or PM400 meter VISA lists, or a named resource."""
 
@@ -63,18 +68,25 @@ class ThorlabsPowerMeter:
         if resource_name:
             names: tuple[str, ...] = (resource_name,)
         else:
-            names = tuple(
-                name
-                for name in self._manager.list_resources()
-                if f"::{THORLABS_USB_VENDOR}::" in name.lower()
-            )
+            try:
+                listed = self._manager.list_resources()
+            except Exception as error:
+                with contextlib.suppress(Exception):
+                    self._manager.close()
+                raise PowerMeterUnavailable(f"VISA could not list instruments: {error}") from error
+            names = tuple(name for name in listed if f"::{THORLABS_USB_VENDOR}::" in name.lower())
         self._instrument: Any = None
         for name in names:
+            instrument = None
             try:
                 instrument = self._manager.open_resource(name)
                 instrument.timeout = timeout_ms
                 identity = str(instrument.query("*IDN?")).strip()
             except Exception:
+                # Close what was opened: a meter left open stays locked by this session.
+                if instrument is not None:
+                    with contextlib.suppress(Exception):
+                        instrument.close()
                 continue
             if any(model in identity.upper() for model in SUPPORTED_MODELS):
                 self._instrument = instrument
@@ -89,9 +101,13 @@ class ThorlabsPowerMeter:
                 "no Thorlabs PM100 or PM400 power meter was found; connect it by USB and "
                 "close Thorlabs' Optical Power Monitor, which holds the meter open"
             )
-        self._instrument.write("SENS:POW:UNIT W")
-        self._instrument.write("SENS:POW:RANG:AUTO ON")
-        self._instrument.write("CONF:POW")
+        try:
+            self._instrument.write("SENS:POW:UNIT W")
+            self._instrument.write("SENS:POW:RANG:AUTO ON")
+            self._instrument.write("CONF:POW")
+        except Exception as error:
+            self.close()
+            raise PowerMeterUnavailable(f"the power meter refused its settings: {error}") from error
 
     def set_wavelength(self, wavelength_nm: float) -> None:
         """The sensor's responsivity correction; set it to the LED being measured."""
@@ -99,7 +115,18 @@ class ThorlabsPowerMeter:
         self._instrument.write(f"SENS:CORR:WAV {wavelength_nm:g}")
 
     def read_power_w(self) -> float:
-        return float(self._instrument.query("MEAS:POW?"))
+        """One reading in watts; raises ValueError for an over-range or invalid reading.
+
+        SCPI meters report over-range as 9.91E+37, which is not a power.
+        """
+
+        value = float(self._instrument.query("MEAS:POW?"))
+        if not math.isfinite(value) or abs(value) >= _SCPI_INVALID_W:
+            raise ValueError(
+                f"the power meter reported {value:g}, an over-range or invalid reading; "
+                "check the sensor and its range"
+            )
+        return value
 
     def close(self) -> None:
         with contextlib.suppress(Exception):

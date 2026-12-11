@@ -75,10 +75,17 @@ class SerialControllerTransport:
             timeout=self._timeout_s,
             write_timeout=self._timeout_s,
         )
-        self.send(
-            MessageType.HELLO,
-            {"host": "driftless-bundle-photometry", "protocol_version": PROTOCOL_VERSION},
-        )
+        try:
+            self.send(
+                MessageType.HELLO,
+                {"host": "driftless-bundle-photometry", "protocol_version": PROTOCOL_VERSION},
+            )
+        except BaseException:
+            # Release the port: left open, Windows keeps the COM port busy until exit.
+            port, self._serial = self._serial, None
+            with suppress(Exception):
+                port.close()
+            raise
 
     def send(self, message_type: MessageType, payload: dict[str, object]) -> int:
         serial_port = self._require_open()

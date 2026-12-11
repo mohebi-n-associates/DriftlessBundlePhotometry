@@ -79,3 +79,41 @@ def test_reports_a_missing_meter_or_pyvisa() -> None:
 
     with pytest.raises(PowerMeterUnavailable, match="pyvisa"):
         ThorlabsPowerMeter(visa_loader=missing)
+
+
+def test_a_meter_that_fails_to_identify_is_closed_and_bad_readings_refused() -> None:
+    class Silent(FakeInstrument):
+        def query(self, command: str) -> str:
+            raise TimeoutError("no reply")
+
+    silent = Silent("")
+    meter_instrument = FakeInstrument("Thorlabs,PM400,P5001,1.0")
+    visa = _visa(
+        {
+            "USB0::0x1313::0x8078::A::INSTR": silent,
+            "USB0::0x1313::0x8078::B::INSTR": meter_instrument,
+        }
+    )
+
+    meter = ThorlabsPowerMeter(visa_loader=visa)
+
+    assert silent.closed  # before 0.4.39 it stayed open, locking the instrument
+    meter_instrument.query = lambda command: "9.91E+37\n"  # SCPI over-range code
+    with pytest.raises(ValueError, match="over-range"):
+        meter.read_power_w()
+    meter.close()
+
+
+def test_a_visa_listing_failure_is_reported_as_unavailable() -> None:
+    class Broken:
+        closed = False
+
+        def list_resources(self):
+            raise OSError("VISA error")
+
+        def close(self):
+            Broken.closed = True
+
+    with pytest.raises(PowerMeterUnavailable, match="could not list"):
+        ThorlabsPowerMeter(visa_loader=lambda: SimpleNamespace(ResourceManager=Broken))
+    assert Broken.closed
