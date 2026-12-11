@@ -55,9 +55,9 @@ class AcquisitionProgress:
     event_marks: tuple[EventMark, ...] = ()
     """Marks recorded since the previous progress report, for live display."""
     ttl_edges: tuple[TTLEdge, ...] = ()
+    """TTL edges recorded since the previous progress report, for live display."""
     invalid_times: tuple[InvalidTimeInterval, ...] = ()
     """Spans found invalid since the previous progress, such as sequencer restarts."""
-    """TTL edges recorded since the previous progress report, for live display."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,6 +416,7 @@ class AcquisitionEngine:
         self._pending_system_events: list[SystemEvent] = []
         # Marks, notes and logged events are taken only while a run can still save them.
         self._accepting_marks = False
+        self._note_fibers: frozenset[str] = frozenset()
         self.recovery_path: Path | None = None
 
     @property
@@ -443,8 +444,10 @@ class AcquisitionEngine:
         """Record a named operator event at ``at_monotonic_s`` (now by default).
 
         Thread-safe. The host instant is placed on the session clock through the most
-        recently received camera frame, so it lags the true instant by that frame's
-        delivery delay (one exposure plus readout, typically tens of milliseconds).
+        recently processed camera frame, as if that frame had been processed the moment
+        it was exposed. So the mark lands early by that frame's delivery and processing
+        delay (one exposure plus readout, typically tens of milliseconds, more if the
+        acquisition loop is behind).
 
         Returns False, recording nothing, once the run has stopped taking marks (it is
         saving, or no run is active); marks are never kept for a later recording.
@@ -487,6 +490,10 @@ class AcquisitionEngine:
         with self._marks_lock:
             if not self._accepting_marks:
                 return False
+            unknown = sorted(f for f in targets if f and f not in self._note_fibers)
+            if unknown:
+                # Such a note would reach no NWB file.
+                raise ValueError(f"notes go to enabled ROIs; not enabled: {', '.join(unknown)}")
             for fiber_id in targets:
                 self._pending_marks.append((submitted_s, text, "note", fiber_id))
         return True
@@ -552,6 +559,7 @@ class AcquisitionEngine:
             self._pending_marks.clear()
             self._pending_system_events.clear()
             self._accepting_marks = True
+            self._note_fibers = frozenset(roi.fiber_id for roi in config.enabled_rois)
         last_frame_monotonic_s: float | None = None
         new_marks: list[EventMark] = []
         new_edges: list[TTLEdge] = []
