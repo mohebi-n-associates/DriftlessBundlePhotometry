@@ -134,7 +134,11 @@ class TTLInputConfig(BaseModel):
     label: str = Field(min_length=1, max_length=64)
     edges: EdgeSelection = EdgeSelection.BOTH
     fiber_ids: tuple[str, ...] = ()
-    """The ROIs whose NWB files get this input's edges; empty gives it to every ROI."""
+    """The ROIs whose NWB files get this input's edges; empty gives it to every ROI.
+
+    If none of them is enabled, every enabled ROI gets the edges, so a recorded edge
+    always reaches at least one file (see ``SessionConfig.ttl_lines_for``).
+    """
 
     def belongs_to(self, fiber_id: str) -> bool:
         return not self.fiber_ids or fiber_id in self.fiber_ids
@@ -700,9 +704,18 @@ class SessionConfig(BaseModel):
                 raise ValueError(f"ROI {roi.fiber_id} needs camera-2 geometry for 560 nm")
 
     def ttl_lines_for(self, fiber_id: str) -> frozenset[int]:
-        """The TTL inputs whose edges belong in ``fiber_id``'s NWB file."""
+        """The TTL inputs whose edges belong in ``fiber_id``'s NWB file.
 
-        return frozenset(ttl.line for ttl in self.ttl_inputs if ttl.belongs_to(fiber_id))
+        An input assigned only to disabled ROIs goes to every enabled ROI instead: its
+        edges are still recorded, and dropping them from every file would lose them.
+        """
+
+        enabled = {roi.fiber_id for roi in self.enabled_rois}
+        return frozenset(
+            ttl.line
+            for ttl in self.ttl_inputs
+            if ttl.belongs_to(fiber_id) or not enabled.intersection(ttl.fiber_ids)
+        )
 
     @property
     def recording_limit_s(self) -> float:

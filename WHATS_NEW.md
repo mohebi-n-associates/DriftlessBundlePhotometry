@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.11 - 2026-12-11
+
+### Fixed
+
+- **TTL edges are no longer lost when their ROI is turned off.** A TTL input assigned
+  to particular ROIs had its edges saved only in those ROIs' files. If all of those
+  ROIs were turned off, the edges were still recorded but went into no file, and the
+  recovery copy holding them was deleted after saving. Such an input's edges now go
+  into every enabled ROI's file, the same as an input assigned to all ROIs. Its event
+  marks (named TTL pulses) follow the same rule.
+
 ## 0.4.10 - 2026-12-11
 
 ### Fixed

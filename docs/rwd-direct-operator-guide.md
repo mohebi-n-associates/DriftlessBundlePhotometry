@@ -184,7 +184,8 @@ camera.
   NWB file.
 - If animals have their own behavior inputs, assign each TTL input to its ROIs with
   the button beside the input's label. Each ROI's NWB file then keeps only its own
-  inputs' edges.
+  inputs' edges. If every ROI an input is assigned to is turned off, its edges go to
+  every enabled ROI's file instead, so none are lost.
 
 ## Measure LED power
 
