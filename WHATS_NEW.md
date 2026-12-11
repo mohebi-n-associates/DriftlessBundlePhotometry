@@ -8,6 +8,22 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.19 - 2026-12-11
+
+### Fixed
+
+- **A dF/F-triggered TTL output can no longer stop a recording.**
+  - If the watched ROI's baseline was exactly zero (an unlit or disconnected fiber),
+    the next sample divided by zero and aborted the recording. The trigger now turns
+    itself off for that recording, and a `ttl_output_dff_trigger_off` event in the
+    session log says why.
+  - On RWD with 410 + 470 nm only, a dF/F trigger made every recording fail to start
+    ("ROI fiber_01 has no camera-2 geometry") when the ROIs had no camera-2 circles,
+    which that setup does not need. Only the camera that images the trigger's
+    wavelength is looked at now.
+  - Any other failure while a recording is being set up no longer leaves DBF thinking a
+    recording is still running.
+
 ## 0.4.18 - 2026-12-11
 
 ### Fixed

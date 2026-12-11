@@ -574,6 +574,26 @@ def test_a_stop_requested_while_the_run_is_starting_is_kept(tmp_path: Path, monk
     assert not list(tmp_path.rglob("*.nwb"))
 
 
+def test_a_failure_while_setting_up_a_run_releases_the_engine(tmp_path: Path, monkeypatch) -> None:
+    from driftless_photometry.events import DffThresholdWatcher
+
+    config = demo_config(tmp_path)
+    engine = AcquisitionEngine()
+
+    def broken(_config):
+        raise ValueError("setup failed")
+
+    monkeypatch.setattr(DffThresholdWatcher, "for_config", staticmethod(broken))
+    with pytest.raises(ValueError, match="setup failed"):
+        engine.run(config, SimulatedRig(config), duration_s=0.5)
+    monkeypatch.undo()
+
+    # Before 0.4.19 the run lock stayed held: "an acquisition is already running".
+    engine.reset_error()
+    result = engine.run(config, SimulatedRig(config), duration_s=0.5)
+    assert result.reports
+
+
 def test_a_stop_requested_before_preview_and_live_view_start_is_kept(tmp_path: Path) -> None:
     import time
 

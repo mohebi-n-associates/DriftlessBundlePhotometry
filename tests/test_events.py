@@ -96,6 +96,40 @@ def test_dff_watcher_triggers_on_crossings_after_its_baseline(tmp_path) -> None:
     assert watcher.observe(_sample(3.5, [999.0, 120.0]), 1) is not None
 
 
+def test_dff_watcher_turns_itself_off_on_a_zero_baseline(tmp_path) -> None:
+    from driftless_photometry.events import DffThresholdWatcher
+
+    config = _rwd_dff_config(tmp_path, threshold_percent=10.0, baseline_s=1.0)
+    (watcher,) = DffThresholdWatcher.for_config(config)
+
+    watcher.observe(_sample(0.5, [999.0, 0.0]), 1)  # an unlit fiber: F0 = 0
+    assert watcher.observe(_sample(1.1, [999.0, 0.0]), 1) is None
+    # Before 0.4.19 the next sample divided by zero and aborted the recording.
+    assert watcher.observe(_sample(1.2, [999.0, 50.0]), 1) is None
+    notice = watcher.take_notice()
+    assert notice is not None and "dF/F trigger is off" in notice
+    assert watcher.take_notice() is None
+
+
+def test_dff_watcher_accepts_rwd_rois_without_camera_2_circles(tmp_path) -> None:
+    from driftless_photometry.config import SessionConfig
+    from driftless_photometry.events import DffThresholdWatcher
+
+    payload = _rwd_dff_config(tmp_path, threshold_percent=10.0, baseline_s=1.0).model_dump()
+    payload["channels"] = [
+        {**channel, "enabled": channel["wavelength_nm"] != 560} for channel in payload["channels"]
+    ]
+    for roi in payload["rois"]:
+        roi.update(camera2_center_x_px=None, camera2_center_y_px=None, camera2_radius_px=None)
+    config = SessionConfig.model_validate(payload)  # valid: 560 nm is off
+
+    (watcher,) = DffThresholdWatcher.for_config(config)  # raised ValueError before 0.4.19
+
+    watcher.observe(_sample(0.5, [999.0, 100.0]), 1)
+    watcher.observe(_sample(1.1, [999.0, 100.0]), 1)
+    assert watcher.observe(_sample(1.3, [999.0, 120.0]), 1) is not None
+
+
 def test_dff_trigger_settings_must_name_an_enabled_roi_and_wavelength(tmp_path) -> None:
     from pydantic import ValidationError
 
