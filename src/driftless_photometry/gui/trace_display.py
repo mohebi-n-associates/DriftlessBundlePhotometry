@@ -403,6 +403,36 @@ GAP_MIN_S = 0.25
 GAP_FACTOR = 4.0
 
 
+ROLLING_F0_PROBES = 2048
+"""Most baseline evaluations per curve; the display has fewer points than this."""
+
+
+def rolling_f0_for_display(
+    times: NDArray[np.float64],
+    values: NDArray[np.floating],
+    window_s: float,
+    at_times: NDArray[np.float64],
+    *,
+    max_probes: int = ROLLING_F0_PROBES,
+) -> NDArray[np.float64]:
+    """``rolling_f0`` at ``at_times``, evaluated at no more than ``max_probes`` times.
+
+    Evaluating at every history point in view cost about 43 ms per curve at the history
+    cap, about a second per refresh on the GUI thread with 9 ROIs and 3 wavelengths.
+    The baseline only changes between bins and is drawn at screen resolution, so it is
+    evaluated on an even grid across the span and interpolated to every point.
+    """
+
+    if len(at_times) <= max_probes:
+        return rolling_f0(times, values, window_s, at_times)
+    probes = np.linspace(float(at_times[0]), float(at_times[-1]), max_probes)
+    baseline = rolling_f0(times, values, window_s, probes)
+    finite = np.isfinite(baseline)
+    if not np.any(finite):
+        return np.full(len(at_times), np.nan)
+    return np.interp(at_times, probes[finite], baseline[finite])
+
+
 def gap_midpoints(raw_times: NDArray[np.float64]) -> NDArray[np.float64]:
     """The middle of every pause in ``raw_times``, which must be unthinned samples."""
 

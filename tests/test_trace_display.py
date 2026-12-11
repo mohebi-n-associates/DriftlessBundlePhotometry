@@ -356,3 +356,27 @@ def test_session_time_labels() -> None:
     assert fmt(119.999, 1, "min") == "2:00"  # rounding carries into the minute
     assert fmt(3900, 300, "h") == "1:05:00"
     assert fmt(-30, 10, "min") == "-0:30"
+
+
+def test_display_baseline_is_bounded_in_cost_and_matches_the_full_baseline() -> None:
+    import time
+
+    from driftless_photometry.gui.trace_display import rolling_f0, rolling_f0_for_display
+
+    rng = np.random.default_rng(3)
+    times = np.arange(32_000) / 20.0  # the history cap, 27 minutes at 20 Hz
+    values = 1000 + 50 * np.sin(times / 60) + rng.normal(0, 5, len(times))
+
+    started = time.perf_counter()
+    fast = rolling_f0_for_display(times, values, 2.0, times)
+    elapsed = time.perf_counter() - started
+    full = rolling_f0(times, values, 2.0, times)
+
+    error = np.abs(fast - full)
+    # Display-only: within the noise everywhere but the first partial-window seconds.
+    assert np.mean(error > 2.0) < 0.001 and np.max(error) < 10.0
+    small = times[:1000]
+    np.testing.assert_array_equal(
+        rolling_f0_for_display(times, values, 2.0, small), rolling_f0(times, values, 2.0, small)
+    )
+    assert elapsed < 0.5  # generous; the bound is on probes, not this machine
