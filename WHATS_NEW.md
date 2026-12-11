@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.52 - 2026-12-11
+
+### Fixed
+
+- **Development: `pytest` works on its own, and version bumps no longer edit tests.**
+  Running the `pytest` command (rather than `python -m pytest`) failed to find the
+  release tooling the tests use. Two tests also spelled out the current version number,
+  so every release had to edit them; they now compare against `pyproject.toml`, which
+  also catches a stale development install. No change to the application.
+
 ## 0.4.51 - 2026-12-11
 
 ### Changed

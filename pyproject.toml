@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "driftless-bundle-photometry"
-version = "0.4.51"
+version = "0.4.52"
 description = "Trace-first multichannel fiber photometry acquisition and NWB recording"
 readme = "readme.md"
 requires-python = ">=3.11,<3.14"
@@ -78,6 +78,9 @@ packages = ["src/driftless_photometry"]
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
 testpaths = ["tests"]
+# The release tooling's tests import `tools`; plain `pytest` (not only `python -m pytest`)
+# must find it.
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 100
