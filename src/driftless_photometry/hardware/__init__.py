@@ -45,7 +45,7 @@ from .rwd_usb_capture import (
     decode_rwd_usb_capture,
     write_rwd_usb_decode_csv,
 )
-from .simulator import SimulatedRig
+from .simulator import SimulatedRig, SimulatorFaults
 from .thorlabs import ThorlabsSDKStatus, ThorlabsSDKUnavailable, require_sdk, sdk_status
 
 __all__ = [
@@ -83,6 +83,7 @@ __all__ = [
     "SerialControllerTransport",
     "SimulatedRWDBoard",
     "SimulatedRig",
+    "SimulatorFaults",
     "StartCondition",
     "ThorlabsSDKStatus",
     "ThorlabsSDKUnavailable",
