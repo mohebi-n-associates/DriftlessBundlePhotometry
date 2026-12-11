@@ -48,7 +48,9 @@ All of these run from a terminal in the `dbf` environment.
 - `dbf --audit-recording PATH` audits an existing NWB file or every NWB file under a
   folder (an animal's day, or the whole output root), read-only. It exits with code 1
   if any check fails. It also checks that the ROI files of each session hold identical
-  exposure records.
+  exposure records. Custom recordings and other NWB files in the folder are listed
+  under `skipped_files` rather than audited. Rising and falling edges must alternate
+  only on inputs set to record both.
 
 Save the settings from the GUI (**Save JSON…**) after setting up the fibers, so
 bench runs use the real ROI layout.

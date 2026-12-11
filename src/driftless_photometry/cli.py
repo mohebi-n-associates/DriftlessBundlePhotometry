@@ -186,15 +186,12 @@ def _write_result(result: object, report_path: Path | None) -> None:
 
 
 def _audit(path: Path | Sequence[Path], flash_line: int | None) -> dict:
-    from driftless_photometry.rig_validation import (
-        audit_session,
-        measure_ttl_flash_offsets,
-        recording_files,
-    )
+    from driftless_photometry.rig_validation import audit_session, measure_ttl_flash_offsets
 
     result = audit_session(path)
     if flash_line is not None:
-        flashes = [measure_ttl_flash_offsets(file, flash_line) for file in recording_files(path)]
+        audited = [Path(recording["path"]) for recording in result["recordings"]]
+        flashes = [measure_ttl_flash_offsets(file, flash_line) for file in audited]
         result["ttl_flash_offsets"] = flashes
         result["passed"] = result["passed"] and all(f["passed"] is not False for f in flashes)
     return result

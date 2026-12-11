@@ -17,7 +17,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -26,7 +26,13 @@ import numpy as np
 from numpy.typing import NDArray
 from pynwb import NWBHDF5IO
 
-from driftless_photometry.config import RWD_PROFILE, Wavelength, profile_for
+from driftless_photometry.config import (
+    RWD_PROFILE,
+    EdgeSelection,
+    SessionConfig,
+    Wavelength,
+    profile_for,
+)
 from driftless_photometry.domain import WAVELENGTH_SOURCE_NAMES
 from driftless_photometry.hardware.rwd_timing import BENCH_RESTART_REASON, RWDExcitationPlan
 from driftless_photometry.settings import configuration_from_nwb
@@ -306,8 +312,13 @@ def audit_edges(
     edges: EdgeRecords,
     invalid_spans: Sequence[tuple[float, float]],
     thresholds: AcceptanceThresholds,
+    selections: Mapping[int, EdgeSelection] | None = None,
 ) -> tuple[list[AuditCheck], dict[str, Any]]:
-    """Check TTL edge order and board-tick spacing; pure."""
+    """Check TTL edge order and board-tick spacing; pure.
+
+    ``selections`` gives each line's recorded edges. Rising and falling edges must
+    alternate only on a line that keeps both; a line that keeps one kind repeats it.
+    """
 
     if len(edges.timestamps_s) == 0:
         return [AuditCheck("ttl_edges", _INFO, "no TTL edges were recorded")], {}
@@ -320,6 +331,8 @@ def audit_edges(
         per_line[str(line)] = len(selected)
         rising = edges.rising[selected]
         times = edges.timestamps_s[selected]
+        if (selections or {}).get(line, EdgeSelection.BOTH) is not EdgeSelection.BOTH:
+            continue
         for k in np.flatnonzero(rising[1:] == rising[:-1]) + 1:
             a, b = float(times[k - 1]), float(times[k])
             if any(s <= b and e >= a for s, e in invalid_spans):
@@ -535,15 +548,22 @@ def frame_digest(frames: FrameRecords) -> str:
     return digest.hexdigest()
 
 
-def _plan_and_session(path: Path) -> tuple[RWDExcitationPlan, str]:
-    config, _warnings = configuration_from_nwb(path)
+class NotAnRWDRecording(ValueError):
+    """The file is not a DBF recording made with RWD hardware, which the audit covers."""
+
+
+def _rwd_config(path: Path) -> SessionConfig:
+    try:
+        config, _warnings = configuration_from_nwb(path)
+    except ValueError as error:
+        raise NotAnRWDRecording(f"{path.name} is not a DBF recording: {error}") from error
     if profile_for(config.source) is not RWD_PROFILE:
-        raise ValueError(f"{path.name} is not an RWD recording; the audit covers RWD only")
-    return RWDExcitationPlan.from_config(config), config.session_id
+        raise NotAnRWDRecording(f"{path.name} is not an RWD recording; the audit covers RWD only")
+    return config
 
 
 def _plan_for(path: Path) -> RWDExcitationPlan:
-    return _plan_and_session(path)[0]
+    return RWDExcitationPlan.from_config(_rwd_config(path))
 
 
 def audit_recording(
@@ -553,7 +573,8 @@ def audit_recording(
 
     path = Path(path)
     thresholds = thresholds or AcceptanceThresholds()
-    plan, session_id = _plan_and_session(path)
+    config = _rwd_config(path)
+    plan, session_id = RWDExcitationPlan.from_config(config), config.session_id
     with NWBHDF5IO(path, mode="r", load_namespaces=True) as io:
         frames, edges, events, invalid, dropped = _read_records(io.read())
     pauses = [e.timestamp_s for e in events if e.event == "excitation_paused"]
@@ -563,7 +584,10 @@ def audit_recording(
         frames, plan, unrequested, pauses, thresholds, requested_spans=requested
     )
     edge_checks, edge_summary = audit_edges(
-        edges, [(a, b) for a, b, _reason in invalid], thresholds
+        edges,
+        [(a, b) for a, b, _reason in invalid],
+        thresholds,
+        {ttl.line: ttl.edges for ttl in config.ttl_inputs},
     )
     event_checks, event_summary = audit_events(events, dropped)
     summary.update(edge_summary)
@@ -596,7 +620,19 @@ def audit_session(
     files = recording_files(path)
     if not files:
         raise FileNotFoundError(f"no finished .nwb files at {path}")
-    audits = [audit_recording(file, thresholds) for file in files]
+    audits: list[RecordingAudit] = []
+    skipped: list[dict[str, str]] = []
+    for file in files:
+        try:
+            audits.append(audit_recording(file, thresholds))
+        except NotAnRWDRecording as error:
+            # A folder may hold Custom recordings or other labs' NWB files beside the
+            # RWD ones; list them rather than stop at the first.
+            skipped.append({"path": str(file), "reason": str(error)})
+    if not audits:
+        raise NotAnRWDRecording(
+            f"no RWD recordings at {path}: " + "; ".join(s["reason"] for s in skipped)
+        )
     digests: dict[str, set[str]] = {}
     for audit in audits:
         digests.setdefault(audit.summary["session_id"], set()).add(audit.summary["frame_digest"])
@@ -608,6 +644,7 @@ def audit_session(
         "roi_files_agree": consistent,
         "thresholds": asdict(thresholds or AcceptanceThresholds()),
         "recordings": [a.to_dict() for a in audits],
+        "skipped_files": skipped,
     }
 
 
@@ -648,6 +685,8 @@ def flash_offsets(
     v = np.asarray(values, dtype=np.float64)
     falls = np.sort(np.asarray(falls_s, dtype=np.float64))
     results: list[FlashOffset] = []
+    if len(t) == 0:
+        return results  # a wavelength with no samples has no flashes to measure
     for rise in rises_s:
         later = falls[falls > rise]
         fall = float(later[0]) if len(later) else float(t[-1] + exposure_s)

@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.64 - 2026-12-11
+
+### Fixed
+
+- `dbf --audit-recording` on a folder no longer stops at the first Custom recording or
+  other NWB file. It audits the RWD recordings and lists the rest as skipped.
+- The audit no longer fails a TTL input set to record only rising (or only falling)
+  edges for "repeating" them.
+- Measuring TTL flash offsets no longer crashes on a wavelength with an empty trace.
+
 ## 0.4.63 - 2026-12-11
 
 ### Fixed

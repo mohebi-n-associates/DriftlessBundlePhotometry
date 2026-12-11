@@ -314,3 +314,45 @@ def test_an_output_folder_with_two_recordings_compares_files_within_each_session
         first.session_id,
         "second-session",
     }
+
+
+def test_lines_that_record_one_edge_kind_are_not_failed_for_repeating_it() -> None:
+    from driftless_photometry.config import EdgeSelection
+
+    ticks = np.asarray([1_000_000, 1_200_000, 2_000_000, 2_100_000])
+    edges = EdgeRecords(
+        timestamps_s=ticks / 1e6 - 0.75,
+        lines=np.asarray([1, 1, 2, 2]),
+        rising=np.asarray([True, True, True, True]),
+        ticks_us=ticks,
+    )
+    selections = {1: EdgeSelection.RISING, 2: EdgeSelection.BOTH}
+
+    checks, _ = audit_edges(edges, [], AcceptanceThresholds(), selections)
+
+    check = next(c for c in checks if c.name == "ttl_alternation")
+    assert check.status == "fail" and "1 repeated" in check.detail  # line 2 only
+
+
+def test_a_folder_with_custom_recordings_audits_the_rwd_ones_and_lists_the_rest(
+    tmp_path: Path,
+) -> None:
+    from driftless_photometry.config import demo_config
+    from driftless_photometry.hardware import SimulatedRig
+
+    _record(tmp_path, duration_s=1.0)
+    custom = demo_config(tmp_path, fiber_count=1, width_px=64, height_px=48).model_copy(
+        update={"session_id": "custom-session"}
+    )
+    AcquisitionEngine().run(custom, SimulatedRig(custom, seed=3), duration_s=0.5)
+
+    session = audit_session(tmp_path)
+
+    assert session["files"] == 2
+    assert len(session["skipped_files"]) == 1
+    assert "not an RWD recording" in session["skipped_files"][0]["reason"]
+
+
+def test_flash_offsets_of_an_empty_trace_are_empty() -> None:
+    empty = np.asarray([], dtype=np.float64)
+    assert flash_offsets(empty, empty, [0.5], [], exposure_s=0.01, wavelength_nm=470) == []
