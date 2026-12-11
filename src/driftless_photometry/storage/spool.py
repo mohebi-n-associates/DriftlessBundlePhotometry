@@ -535,13 +535,9 @@ class SessionSpool:
             os.fsync(stream.fileno())
         os.replace(temporary, chunk_path)
         checksum = _sha256(chunk_path)
-        entry = {"file": f"chunks/{chunk_name}", "count": len(items), "sha256": checksum}
-        with (self.path / _CHUNK_INDEX).open("a", encoding="utf-8") as index:
-            index.write(json.dumps(entry, separators=(",", ":")) + "\n")
-            index.flush()
-            os.fsync(index.fileno())
-        self._manifest["chunk_count"] = chunk_index + 1
-        self._manifest["frame_count"] = int(self._manifest["frame_count"]) + len(items)
+        # Reference images go to disk, and into the manifest, before the index names the
+        # chunk: a crash between the two used to leave an indexed frame with no recorded
+        # calibration image, and the spool would not load.
         images_before = len(self._manifest["wavelength_images"])
         first_chunk = self._manifest["calibration_image"] is None
         if self._manifest["calibration_image"] is None:
@@ -558,10 +554,19 @@ class SessionSpool:
                     f"first {item.wavelength_nm} nm frame is required for wavelength recovery"
                 )
             self._commit_wavelength_image(item.wavelength_nm, item.image)
+        new_images = first_chunk or len(self._manifest["wavelength_images"]) != images_before
+        if new_images:
+            self._write_manifest()
+        entry = {"file": f"chunks/{chunk_name}", "count": len(items), "sha256": checksum}
+        with (self.path / _CHUNK_INDEX).open("a", encoding="utf-8") as index:
+            index.write(json.dumps(entry, separators=(",", ":")) + "\n")
+            index.flush()
+            os.fsync(index.fileno())
+        self._manifest["chunk_count"] = chunk_index + 1
+        self._manifest["frame_count"] = int(self._manifest["frame_count"]) + len(items)
         # The fsynced chunk index is authoritative; the manifest's counts may lag it by up
         # to a second, which recovery tolerates, so rewrite it at most once a second.
         now = time.monotonic()
-        new_images = first_chunk or len(self._manifest["wavelength_images"]) != images_before
         if new_images or now - self._last_manifest_write_s >= 1.0:
             self._write_manifest()
             self._last_manifest_write_s = now
@@ -760,15 +765,38 @@ def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:
     parts: dict[str, list[np.ndarray]] = {}
     loaded_frames = 0
     skipped: list[tuple[int, str, int, str]] = []  # (frames before, file, count, reason)
-    for entry in _chunk_entries(path, manifest, schema_version):
+    entries = _chunk_entries(path, manifest, schema_version)
+    unindexed = _unindexed_chunk_entries(path, entries) if schema_version >= 4 else []
+    spool_notices: list[tuple[str, str]] = []  # (kind, detail), stamped once frames load
+    for entry in entries + unindexed:
         chunk_path = path / entry["file"]
         try:
+            if entry.get("unindexed") and not entry["follows_index"]:
+                raise SpoolError("it does not follow the indexed chunks")
             chunk, chunk_frames = _read_chunk(chunk_path, entry, config.camera.raw_capture)
         except (SpoolError, OSError, ValueError, KeyError, zipfile.BadZipFile) as error:
+            if entry.get("unindexed"):
+                spool_notices.append(
+                    (
+                        "spool_unindexed_chunk",
+                        f"spool chunk {chunk_path.name} was written but never indexed, and "
+                        f"it was not loaded, so its frames are lost: {error}",
+                    )
+                )
+                continue
             if not salvage:
                 raise
             skipped.append((loaded_frames, chunk_path.name, int(entry["count"]), str(error)))
             continue
+        if entry.get("unindexed"):
+            spool_notices.append(
+                (
+                    "spool_unindexed_chunk_recovered",
+                    f"spool chunk {chunk_path.name} was written but the crash came before "
+                    f"its index line; its {len(chunk['frame_ids'])} frame(s) were recovered "
+                    "without a recorded checksum",
+                )
+            )
         count = len(chunk["frame_ids"])
         loaded_frames += count
         if chunk_frames is not None:
@@ -831,12 +859,25 @@ def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:
             )
 
     calibration_entry = manifest.get("calibration_image")
-    if not calibration_entry:
+    if calibration_entry:
+        calibration_path = path / calibration_entry["file"]
+        if _sha256(calibration_path) != calibration_entry["sha256"]:
+            raise SpoolError("calibration image checksum mismatch")
+        calibration_image = np.load(calibration_path, allow_pickle=False)
+    elif data.frame_ids and (path / "calibration_frame.npy").exists():
+        # Spools written before 0.4.62 indexed a chunk before recording its calibration
+        # image, so a crash between the two left the image on disk but not in the
+        # manifest. The image was fsynced before it was renamed into place.
+        calibration_image = np.load(path / "calibration_frame.npy", allow_pickle=False)
+        spool_notices.append(
+            (
+                "spool_reference_unverified",
+                "the calibration image was written but the crash came before the manifest "
+                "recorded it; it was recovered without a recorded checksum",
+            )
+        )
+    else:
         raise SpoolError("spool has no committed calibration image")
-    calibration_path = path / calibration_entry["file"]
-    if _sha256(calibration_path) != calibration_entry["sha256"]:
-        raise SpoolError("calibration image checksum mismatch")
-    calibration_image = np.load(calibration_path, allow_pickle=False)
     wavelength_images: dict[Wavelength, np.ndarray] = {}
     for wavelength_text, image_entry in manifest.get("wavelength_images", {}).items():
         wavelength = Wavelength(int(wavelength_text))
@@ -844,6 +885,33 @@ def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:
         if _sha256(image_path) != image_entry["sha256"]:
             raise SpoolError(f"{int(wavelength)} nm reference image checksum mismatch")
         wavelength_images[wavelength] = np.load(image_path, allow_pickle=False)
+    for image_path in sorted(path.glob("wavelength_*_reference.npy")):
+        wavelength_text = image_path.name.split("_")[1]
+        if not wavelength_text.isdigit() or wavelength_text in manifest.get(
+            "wavelength_images", {}
+        ):
+            continue
+        if int(wavelength_text) not in {int(w) for w in data.frame_wavelengths_nm}:
+            continue
+        wavelength_images[Wavelength(int(wavelength_text))] = np.load(
+            image_path, allow_pickle=False
+        )
+        spool_notices.append(
+            (
+                "spool_reference_unverified",
+                f"the {wavelength_text} nm reference image was written but the crash came "
+                "before the manifest recorded it; it was recovered without a recorded "
+                "checksum",
+            )
+        )
+    for partial in sorted((path / "chunks").glob("*.npz.tmp")):
+        spool_notices.append(
+            (
+                "spool_partial_chunk",
+                f"spool chunk {partial.name} was still being written when the recording "
+                "was interrupted; the frames it held are lost",
+            )
+        )
     for wavelength_text, entry in manifest.get("mean_reference_images", {}).items():
         mean_path = path / entry["file"]
         if _sha256(mean_path) != entry["sha256"]:
@@ -920,6 +988,19 @@ def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:
             # every frame recoverable and say what is missing rather than refuse it.
             shortfalls.append(f"{expected - observed} of {expected} {name}")
     _mark_skipped_chunks(data, skipped)  # after the counts, which cover the logs only
+    notice_time_s = data.frame_timestamps_s[-1] if data.frame_timestamps_s else 0.0
+    data.system_events.extend(
+        SystemEvent(notice_time_s, kind, detail) for kind, detail in spool_notices
+    )
+    if any(kind == "spool_partial_chunk" for kind, _detail in spool_notices):
+        data.invalid_times.append(
+            InvalidTimeInterval(
+                start_time_s=notice_time_s,
+                stop_time_s=notice_time_s,
+                reason="frames after this time were lost in a partly written spool chunk",
+                source_event="spool_partial_chunk",
+            )
+        )
     if shortfalls:
         data.system_events.append(
             SystemEvent(
@@ -947,15 +1028,17 @@ def _read_chunk(
 ) -> tuple[dict[str, np.ndarray], tuple[np.ndarray, np.ndarray] | None]:
     """One checksummed chunk's columns and, with raw capture, its first and last frames."""
 
-    if _sha256(chunk_path) != entry["sha256"]:
+    if entry["sha256"] is not None and _sha256(chunk_path) != entry["sha256"]:
         raise SpoolError(f"spool chunk checksum mismatch: {chunk_path.name}")
     endpoints = None
     with np.load(chunk_path, allow_pickle=False) as npz:
         # Read each array once: an NpzFile lookup unpacks its array again every time,
         # and looking fields up per frame took minutes for an hour-long recording.
         chunk = {name: npz[name] for name in npz.files if name != "frames"}
-        if len(chunk["frame_ids"]) != entry["count"]:
+        if entry["count"] is not None and len(chunk["frame_ids"]) != entry["count"]:
             raise SpoolError(f"spool chunk count mismatch: {chunk_path.name}")
+        if entry.get("unindexed") and any(name not in chunk for name in _FRAME_FIELDS):
+            raise SpoolError(f"spool chunk is missing columns: {chunk_path.name}")
         if raw_capture:
             frames = npz["frames"]
             endpoints = (
@@ -1017,6 +1100,30 @@ def _chunk_entries(path: Path, manifest: dict, schema_version: int) -> list[dict
                 break  # a torn final line from a crash mid-append
             raise SpoolError(f"chunk index line {number + 1} is corrupt") from None
     return entries
+
+
+def _unindexed_chunk_entries(path: Path, entries: list[dict]) -> list[dict]:
+    """Chunk files on disk that the index does not name, in write order.
+
+    A chunk is fsynced and renamed into place before its index line is appended, so a
+    crash between the two (or mid-append) leaves a complete chunk the index never
+    names. Loading used to ignore it without a word.
+    """
+
+    named = {Path(entry["file"]).name for entry in entries}
+    following = f"chunk_{len(entries):06d}.npz"
+    return [
+        {
+            "file": f"chunks/{chunk.name}",
+            "count": None,
+            "sha256": None,
+            "unindexed": True,
+            # Only the chunk straight after the indexed ones continues the recording.
+            "follows_index": chunk.name == following,
+        }
+        for chunk in sorted((path / "chunks").glob("chunk_*.npz"))
+        if chunk.name not in named
+    ]
 
 
 _LOCK_NAME = "writer.lock"

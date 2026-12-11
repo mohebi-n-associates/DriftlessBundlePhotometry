@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.62 - 2026-12-11
+
+### Fixed
+
+- A crash in the moment between writing a spool chunk and indexing it no longer loses
+  that chunk silently. Recovery loads it and records a
+  `spool_unindexed_chunk_recovered` system event. A chunk that was still being written
+  is reported as lost (`spool_partial_chunk`) and its time is marked invalid.
+- A crash just after the first chunk was indexed could leave a spool that would not
+  load ("no committed calibration image"). The reference images are now recorded
+  before the index names the chunk, and older spools left in that state load, with a
+  `spool_reference_unverified` event.
+
 ## 0.4.61 - 2026-12-11
 
 ### Fixed
