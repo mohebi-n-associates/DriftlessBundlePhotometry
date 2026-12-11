@@ -571,6 +571,20 @@ class SessionConfig(BaseModel):
 
         # One animal may carry several fibers, so animal IDs may repeat across ROIs;
         # each ROI still gets its own NWB file.
+        # Folder names ignore letter case on Windows and macOS, and leading or trailing
+        # dots and underscores are dropped from them, so two different IDs that differ
+        # only that way would share one animal folder and overwrite each other's files.
+        folders: dict[str, str] = {}
+        for roi in self.rois:
+            spelled = folders.setdefault(
+                roi.animal_id.strip("._").casefold() or "na", roi.animal_id
+            )
+            if spelled != roi.animal_id:
+                raise ValueError(
+                    f"animal IDs {spelled!r} and {roi.animal_id!r} would share one folder "
+                    "(folder names ignore letter case); spell one animal's ID the same way "
+                    "on every ROI, or give different animals clearly different IDs"
+                )
         if not any(roi.enabled for roi in self.rois):
             raise ValueError("at least one ROI must be enabled")
 
