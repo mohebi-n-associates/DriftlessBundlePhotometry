@@ -163,6 +163,7 @@ class PreviewWorker(QObject):
         self._allow_power_changes = allow_power_changes
         self.display_mailbox = DisplayMailbox(config)
         self._source = rig_factory(config)
+        self._stop_requested = threading.Event()
 
     @Slot()
     def run(self) -> None:
@@ -179,6 +180,7 @@ class PreviewWorker(QObject):
                 duration_s=self.duration_s,
                 on_progress=self._emit_progress,
                 allow_power_changes=self._allow_power_changes,
+                stop_requested=self._stop_requested,
             )
         except BaseException:
             self.failed.emit(traceback.format_exc())
@@ -192,6 +194,7 @@ class PreviewWorker(QObject):
     def request_stop(self) -> None:
         """Thread-safe preview stop request."""
 
+        self._stop_requested.set()
         self._source.stop()
 
     def request_led_power(self, wavelength, percent: float) -> None:
@@ -218,6 +221,7 @@ class LiveViewWorker(QObject):
         self._duration_s = duration_s
         self.display_mailbox = DisplayMailbox(config)
         self._source = rig_factory(config)
+        self._stop_requested = threading.Event()
 
     @Slot()
     def run(self) -> None:
@@ -229,7 +233,13 @@ class LiveViewWorker(QObject):
     def _work(self) -> None:
         try:
             limit = {} if self._duration_s is None else {"duration_s": self._duration_s}
-            count = run_live_view(self._config, self._source, on_frame=self._emit_frame, **limit)
+            count = run_live_view(
+                self._config,
+                self._source,
+                on_frame=self._emit_frame,
+                stop_requested=self._stop_requested,
+                **limit,
+            )
         except BaseException:
             self.failed.emit(traceback.format_exc())
         else:
@@ -242,6 +252,7 @@ class LiveViewWorker(QObject):
     def request_stop(self) -> None:
         """Thread-safe live-view stop request."""
 
+        self._stop_requested.set()
         self._source.stop()
 
     def request_led_power(self, wavelength, percent: float) -> None:

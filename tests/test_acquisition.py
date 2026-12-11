@@ -553,6 +553,50 @@ def test_stopping_while_waiting_for_the_start_records_nothing(tmp_path: Path) ->
     assert not list(tmp_path.rglob("*.nwb"))
 
 
+def test_a_stop_requested_while_the_run_is_starting_is_kept(tmp_path: Path, monkeypatch) -> None:
+    import time
+
+    from driftless_photometry import acquisition
+
+    config = demo_config(tmp_path)
+    engine = AcquisitionEngine()
+    real_check = acquisition.check_storage_capacity
+
+    def stop_during_the_storage_check(*args, **kwargs):
+        engine.stop()  # the operator pressed Stop right after Start
+        return real_check(*args, **kwargs)
+
+    monkeypatch.setattr(acquisition, "check_storage_capacity", stop_during_the_storage_check)
+    started = time.monotonic()
+    with pytest.raises(AcquisitionCancelled, match="nothing was recorded"):
+        engine.run(config, SimulatedRig(config, realtime=True), duration_s=3.0)
+    assert time.monotonic() - started < 1.5  # before 0.4.18 it ran the full 3 s
+    assert not list(tmp_path.rglob("*.nwb"))
+
+
+def test_a_stop_requested_before_preview_and_live_view_start_is_kept(tmp_path: Path) -> None:
+    import time
+
+    config = demo_config(tmp_path)
+    stop = threading.Event()
+    stop.set()  # pressed before the worker reached packets()
+    started = time.monotonic()
+    count = run_live_view(
+        config,
+        SimulatedRig(config, realtime=True),
+        on_frame=lambda _frame: None,
+        duration_s=3.0,
+        stop_requested=stop,
+    )
+    assert count < 5 and time.monotonic() - started < 1.5
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="without receiving a camera frame"):
+        run_preview(
+            config, SimulatedRig(config, realtime=True), duration_s=3.0, stop_requested=stop
+        )
+    assert time.monotonic() - started < 1.5
+
+
 def test_delayed_and_ttl_starts_reach_the_source_and_are_recorded(tmp_path: Path) -> None:
     config = _with_recording(
         demo_config(tmp_path), start="ttl", start_ttl_line=3, start_ttl_edge="falling"

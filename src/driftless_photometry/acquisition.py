@@ -137,6 +137,25 @@ class LiveFrame:
     image: np.ndarray
 
 
+def _start_packets(
+    source: RigSource,
+    stop_requested: threading.Event | None,
+    *args: object,
+    **kwargs: object,
+):
+    """Ask ``source`` for packets, keeping a Stop that arrived before the request.
+
+    Sources clear their own stop flag when ``packets()`` is called, so that a source can
+    run again. A Stop pressed in the moment before would then be erased and the session
+    would run to its full length; forward it again once the packets exist.
+    """
+
+    packets = source.packets(*args, **kwargs)
+    if stop_requested is not None and stop_requested.is_set():
+        source.stop()
+    return packets
+
+
 def run_live_view(
     config: SessionConfig,
     source: RigSource,
@@ -144,6 +163,7 @@ def run_live_view(
     on_frame: Callable[[LiveFrame], None],
     duration_s: float = LIVE_VIEW_LIMIT_S,
     max_rate_hz: float = 15.0,
+    stop_requested: threading.Event | None = None,
 ) -> int:
     """Stream frames for focusing and ROI placement until stopped; return the frame count.
 
@@ -158,7 +178,7 @@ def run_live_view(
     minimum_gap_s = 1.0 / max_rate_hz
     last_shown: dict[tuple[int, Wavelength], float] = {}
     frame_count = 0
-    packets = source.packets(duration_s)
+    packets = _start_packets(source, stop_requested, duration_s)
     try:
         for rig_packet in packets:
             packet = rig_packet.frame
@@ -200,6 +220,7 @@ def run_preview(
     duration_s: float | None = None,
     on_progress: ProgressCallback | None = None,
     allow_power_changes: bool = False,
+    stop_requested: threading.Event | None = None,
 ) -> PreviewResult:
     """Exercise and validate acquisition inputs without creating scientific output.
 
@@ -220,7 +241,7 @@ def run_preview(
     last_timestamp = -np.inf
     maximum_saturation = 0.0
     final_power: dict[Wavelength, float] = {}
-    packets = source.packets(planned_duration_s)
+    packets = _start_packets(source, stop_requested, planned_duration_s)
     try:
         for rig_packet in packets:
             packet = rig_packet.frame
@@ -369,8 +390,9 @@ class AcquisitionEngine:
 
     def stop(self) -> None:
         self._stop_requested.set()
-        if self._source is not None:
-            self._source.stop()
+        source = self._source  # the run's ``finally`` may clear it at any moment
+        if source is not None:
+            source.stop()
 
     def trigger_output(self, port: int) -> None:
         """Start a manually triggered TTL output program now (thread-safe)."""
@@ -469,7 +491,8 @@ class AcquisitionEngine:
         dropped_frames = 0
         storage_capacity: StorageCapacity | None = None
         self._source = source
-        self._stop_requested.clear()
+        # The stop flag is cleared when a run ends, not here: a Stop requested while the
+        # worker was starting this run must still end it.
         with self._marks_lock:
             self._pending_marks.clear()
         last_frame_monotonic_s: float | None = None
@@ -499,9 +522,11 @@ class AcquisitionEngine:
             cycle = ExcitationCycle.for_recording(config)
             # Ask for packets before reporting ARMED: a Stop from then on must be kept.
             packets = (
-                source.packets(duration_s)
+                _start_packets(source, self._stop_requested, duration_s)
                 if start is None and cycle is None
-                else source.packets(duration_s, start=start, cycle=cycle)
+                else _start_packets(
+                    source, self._stop_requested, duration_s, start=start, cycle=cycle
+                )
             )
             self._transition(AcquisitionState.ARMED, on_state)
             spool = SessionSpool(
@@ -789,6 +814,7 @@ class AcquisitionEngine:
                 _close_source(source, packets)
             finally:
                 self._source = None
+                self._stop_requested.clear()
                 self._run_lock.release()
 
     def reset_error(self, on_state: StateCallback | None = None) -> None:

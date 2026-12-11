@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.18 - 2026-12-11
+
+### Fixed
+
+- **Stop works even when pressed right after Start.** A Stop that arrived while a
+  recording, preview, or live view was still starting (checking disk space, connecting
+  to the hardware) was forgotten. The session then ran its full length, up to 24 hours
+  for a manual-stop recording, with the RWD LEDs on, while the Stop button was already
+  greyed out. That Stop is now kept, and the session ends as soon as it starts.
+
 ## 0.4.17 - 2026-12-11
 
 ### Changed
