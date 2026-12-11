@@ -609,12 +609,17 @@ def _add_photometry_metadata_and_traces(
 
     for channel in config.enabled_channels:
         samples = data.traces[channel.wavelength_nm]
-        if not samples:
-            continue
-        response_data = trace_values(samples, len(config.enabled_rois))[
-            :, roi_index : roi_index + 1
-        ].copy()
-        timestamps = trace_timestamps(samples)
+        if samples:
+            response_data = trace_values(samples, len(config.enabled_rois))[
+                :, roi_index : roi_index + 1
+            ].copy()
+            timestamps = trace_timestamps(samples)
+        else:
+            # Configured but never observed (a recording stopped within its first
+            # cycle): an empty series, like the wavelength's commanded series, so every
+            # enabled wavelength has the same datasets in every file.
+            response_data = np.empty((0, 1), dtype=np.float64)
+            timestamps = np.empty(0, dtype=np.float64)
         region = table.create_region(
             name="fiber_photometry_table_region",
             region=row_indices[channel.wavelength_nm],
@@ -627,9 +632,14 @@ def _add_photometry_metadata_and_traces(
             name=f"raw_fluorescence_{int(channel.wavelength_nm)}",
             description=(
                 "Mean raw camera ADC counts within each circular ROI; no baseline "
-                "correction or normalization."
+                "correction or normalization. An empty series means the wavelength was "
+                "configured but not observed."
             ),
-            data=H5DataIO(response_data, compression="gzip", compression_opts=1, shuffle=True),
+            data=(
+                H5DataIO(response_data, compression="gzip", compression_opts=1, shuffle=True)
+                if len(response_data)
+                else response_data
+            ),
             unit="counts",
             timestamps=_series_data(timestamps, np.float64),
             fiber_photometry_table_region=region,
@@ -1046,7 +1056,11 @@ def _add_events(
 
     system = _make_events_table(
         name="system_events",
-        description="Acquisition lifecycle events.",
+        description=(
+            "Acquisition lifecycle events. recording_started (0 s) and recording_stopped "
+            "(the last frame) bound the recorded frames whatever ended the recording; a "
+            "fault or interruption that ended it is its own event."
+        ),
         source_description="Driftless acquisition coordinator.",
         columns=(
             ("event", "Lifecycle or machine-readable fault classification."),
@@ -1432,10 +1446,9 @@ def _round_trip_verify(
         for channel in config.enabled_channels:
             name = f"raw_fluorescence_{int(channel.wavelength_nm)}"
             expected_samples = len(data.traces[channel.wavelength_nm])
-            if expected_samples and nwbfile.acquisition[name].data.shape != (
-                expected_samples,
-                1,
-            ):
+            if name not in nwbfile.acquisition:
+                raise RuntimeError(f"NWB round-trip response series {name} is missing")
+            if nwbfile.acquisition[name].data.shape != (expected_samples, 1):
                 raise RuntimeError(f"NWB round-trip trace shape mismatch for {name}")
             if expected_samples:
                 samples = data.traces[channel.wavelength_nm]
@@ -1576,17 +1589,19 @@ def _require_distinct_paths(paths: list[tuple[Path, Path]]) -> None:
 RAW_FRAMES_NAME = "camera_frames"
 
 
-def _expected_inspector_message(message: InspectorMessage) -> bool:
+def _expected_inspector_message(
+    message: InspectorMessage, empty_series: frozenset[str] = frozenset()
+) -> bool:
     """Whether a critical Inspector message is a known property of DBF's raw frames.
 
     ``camera_frames`` is ``[time, y, x]``; a short recording has fewer frames than the
     image has rows, which the orientation check reads as a transposed array. Only that
-    object is excused: an orientation message anywhere else still refuses the file.
+    object is excused, with ``empty_series`` (an empty ``[0, 1]`` series has no
+    orientation to get wrong): an orientation message anywhere else refuses the file.
     """
 
-    return (
-        message.check_function_name == "check_data_orientation"
-        and message.object_name == RAW_FRAMES_NAME
+    return message.check_function_name == "check_data_orientation" and (
+        message.object_name == RAW_FRAMES_NAME or message.object_name in empty_series
     )
 
 
@@ -1673,6 +1688,11 @@ def _validate_roi_nwb(
     if validation_errors:
         raise RuntimeError("PyNWB validation failed: " + "; ".join(validation_errors))
 
+    empty_series = frozenset(
+        f"raw_fluorescence_{int(channel.wavelength_nm)}"
+        for channel in config.enabled_channels
+        if not data.traces[channel.wavelength_nm]
+    )
     inspector_messages = tuple(
         str(message)
         for message in inspect_nwbfile(
@@ -1690,7 +1710,7 @@ def _validate_roi_nwb(
                 "check_time_intervals_start_time_not_constant",
             ],
         )
-        if message is not None and not _expected_inspector_message(message)
+        if message is not None and not _expected_inspector_message(message, empty_series)
     )
     if inspector_messages:
         raise RuntimeError("NWB Inspector found critical issues: " + "; ".join(inspector_messages))

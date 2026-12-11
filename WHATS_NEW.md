@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.67 - 2026-12-11
+
+### Fixed
+
+- A wavelength that was enabled but never observed (a recording stopped within its
+  first excitation cycle) now has an empty raw-fluorescence series in every file, as it
+  already had an empty commanded series. Every enabled wavelength now has the same
+  datasets.
+
+### Changed
+
+- The `system_events` table says what `recording_started` and `recording_stopped` mark:
+  the span of recorded frames, whatever ended the recording. A fault that ended it is
+  recorded as its own event.
+
 ## 0.4.66 - 2026-12-11
 
 ### Fixed
