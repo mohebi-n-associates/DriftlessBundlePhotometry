@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.55 - 2026-12-11
+
+### Fixed
+
+- **Misspelled settings are reported instead of silently ignored.** A hand-edited
+  settings file with a misspelled entry, such as `recording_duration` instead of
+  `recording_duration_s`, loaded with the default value and no warning. DBF now lists
+  every entry it does not recognise, with its position (for example `camera.exposure`
+  or `rois[1].radius`), in the same notice it shows for older settings files.
+
 ## 0.4.54 - 2026-12-11
 
 ### Fixed
