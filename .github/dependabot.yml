@@ -1,0 +1,8 @@
+# Keep the commit-pinned GitHub Actions current: Dependabot opens a pull request with
+# the new commit SHA (and its version comment) when an action releases an update.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

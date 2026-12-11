@@ -114,3 +114,19 @@ def test_the_nwb_stack_is_pinned_within_the_declared_ranges_and_used_everywhere(
     for workflow in ("ci.yml", "release.yml"):
         text = (root / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
         assert "PIP_CONSTRAINT: ${{ github.workspace }}/constraints/nwb-stack.txt" in text
+
+
+def test_every_workflow_action_is_pinned_to_a_commit() -> None:
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    for workflow in (root / ".github" / "workflows").glob("*.yml"):
+        for line in workflow.read_text(encoding="utf-8").splitlines():
+            match = re.search(r"uses:\s*([^\s#]+)", line)
+            if match is None or match[1].startswith("./"):
+                continue
+            assert re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", match[1]), (
+                f"{workflow.name}: {match[1]} is not pinned to a commit SHA"
+            )
+    release = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+    assert "continue-on-error" not in release

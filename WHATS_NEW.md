@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.44 - 2026-12-11
+
+### Changed
+
+- **Release builds are harder to tamper with.**
+  - Every GitHub Action the build and release steps run is now pinned to an exact,
+    unchangeable version, so a moved or compromised action tag cannot change what runs
+    with publishing rights. Dependabot proposes updates to those pins.
+  - Release files are attached only once their build provenance has been recorded,
+    rather than when that step quietly fails.
+
 ## 0.4.43 - 2026-12-11
 
 ### Changed
