@@ -1,6 +1,13 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.50** · [What's new](WHATS_NEW.md)
+**Version 0.4.51** · [What's new](WHATS_NEW.md)
+
+Driftless Bundle Photometry (DBF) records multichannel fiber photometry from a camera
+imaging the face of a fiber bundle. It interleaves the excitation LEDs, measures each
+fiber's circle on every frame, timestamps behavior TTL inputs, and saves one validated
+NWB file per fiber and animal. It drives RWD R821 hardware directly on Windows. The
+planned Custom system runs only as a simulator so far. See
+[Current implementation](#current-implementation) for details.
 
 ## Before long recordings: prepare the acquisition PC
 
@@ -54,7 +61,8 @@ demo are cross-platform. See [Installation](#installation).
 - Canonical NWB finalization using PyNWB, `ndx-fiber-photometry`, and
   `ndx-ophys-devices`, including a separate subject, brain region, sensor type, and
   validated file for every ROI.
-- Exact per-exposure commanded voltage, controller sequence/tick, camera frame ID,
+- Exact per-exposure commanded intensity (voltage on Custom, percent power on RWD),
+  controller sequence/tick, camera frame ID,
   host receipt time, per-ROI saturation QC, explicit excitation events, and marked
   invalid continuous spans in every independently interpretable animal file.
 - Trace-first PySide6/pyqtgraph desktop demo with a separate calibration image and
