@@ -8,6 +8,20 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.15 - 2026-12-11
+
+### Fixed
+
+- **A stuck stop on the RWD system now says to switch the unit off first.** When a stop
+  has not reached saving after 60 s, DBF suggests ending it in Task Manager. The RWD
+  unit has no safety timeout, so if the stop froze before the LEDs were turned off,
+  ending DBF left them on, possibly into an animal. The message now begins: "The RWD
+  LEDs may still be on: switch the RWD unit off at its power switch before ending DBF."
+  It also appears in a warning window that stays until dismissed, not only in the
+  status bar. The window closes by itself if the stop finishes after all. The message
+  now says "every frame saved so far", because frames still being written may not be
+  on disk yet. The operator guide's troubleshooting table says the same.
+
 ## 0.4.14 - 2026-12-11
 
 ### Fixed

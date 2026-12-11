@@ -4179,12 +4179,25 @@ class MainWindow(QMainWindow):
             return
         dump = self._stop_watchdog.disarm(keep=True)
         spool = self._recovery_spool()
+        config = self._active_config
+        rwd = (
+            isinstance(config.source, RWDSourceConfig)
+            if config is not None
+            else self._is_rwd_mode()
+        )
         parts = [f"Stopping has taken over {STOP_WATCHDOG_S:g} s without starting to save."]
+        if rwd:
+            # The RWD board has no watchdog: if DBF is ended before it sends the off
+            # sequence, the LEDs stay on, possibly into an animal, until switched off.
+            parts.append(
+                "The RWD LEDs may still be on: switch the RWD unit off at its power switch "
+                "before ending DBF."
+            )
         if spool is not None:
             parts.append(
-                f"Every frame recorded so far is on disk in {spool}. If DBF stays stuck, "
-                "close it (End task in Task Manager if needed), restart it and use "
-                "Recover an interrupted recording."
+                f"Every frame saved so far is in {spool}. If DBF stays stuck, close it "
+                "(End task in Task Manager if needed), restart it and use Recover an "
+                "interrupted recording."
             )
         if dump is not None:
             parts.append(f"A diagnostic thread dump was saved to {dump}.")
@@ -4192,6 +4205,16 @@ class MainWindow(QMainWindow):
         self.live_status.setText(message)
         self.statusBar().showMessage(message)
         self._log_failure("Stop overdue", message)
+        # A status line is easy to miss on a stuck window; show it until dismissed,
+        # without blocking anything that might still finish the stop.
+        box = getattr(self, "_stop_overdue_box", None) or QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Stop overdue")
+        box.setText(parts[1] if rwd else parts[0])
+        box.setInformativeText(" ".join(parts[2:] if rwd else parts[1:]))
+        box.setModal(False)
+        box.show()
+        self._stop_overdue_box = box
 
     def _prepare_trace_curves(self, config: SessionConfig) -> None:
         self._active_config = config
@@ -5143,6 +5166,9 @@ class MainWindow(QMainWindow):
     def _on_thread_finished(self) -> None:
         if self._stop_overdue_timer.isActive() or self._stop_watchdog.armed:
             self._stop_reached_saving()  # an overdue dump, if any, was already kept
+        overdue_box = getattr(self, "_stop_overdue_box", None)
+        if overdue_box is not None:
+            overdue_box.close()  # the stop finished after all, and the hardware with it
         self._stop_pending = False
         self._keep_awake.release()
         self._drain_display()
