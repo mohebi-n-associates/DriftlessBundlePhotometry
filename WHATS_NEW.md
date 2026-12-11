@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.22 - 2026-12-11
+
+### Fixed
+
+- **RWD: one late frame at the start no longer makes every later restart fail.** After
+  each sequencer restart DBF compares how long the first frame took to arrive with the
+  time measured at the start of the session; a much longer time means a missed
+  trigger. If the session's very first frame was delivered late by Windows, that
+  reference was too long, every later restart looked wrong, and after three restarts
+  the recording stopped with "could not attribute frames". Since a missed trigger can
+  only make the time longer, a shorter time now replaces the reference instead.
+  Applies at 50 Hz and below, where this check runs. Simulator-tested only.
+
 ## 0.4.21 - 2026-12-11
 
 ### Fixed

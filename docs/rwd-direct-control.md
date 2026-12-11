@@ -219,9 +219,11 @@ across runs.
 - a first frame arriving too late to prove its initial phase, including run zero;
 - first frames of two cameras that do not line up within half a period;
 - no frame within 2 s of a start, or 0.5 s past a slot's expected arrival;
-- after a restart, an enable-to-first-frame delay that differs by more than half a
-  period from the delay measured at session start. This catches a camera that missed
-  its first trigger. This older relative-delay check runs through 50 Hz, in addition
+- after a restart, an enable-to-first-frame delay more than half a period longer
+  than the shortest delay measured so far. This catches a camera that missed its first
+  trigger, which can only lengthen the delay. A shorter delay replaces the reference,
+  because the earlier one came from a late delivery (before 0.4.22 a late run-0
+  delivery made every later restart fail). This older relative-delay check runs through 50 Hz, in addition
   to the causal first-arrival bound at every rate.
 
 **Nothing from a run is recorded until its first slot is proven.** Where a missed

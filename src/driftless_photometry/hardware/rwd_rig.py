@@ -867,13 +867,26 @@ class _RWDSession:
             elif self._period_s >= self._timing.start_delay_check_min_period_s:
                 change = delay - self._baseline_start_delay_s
                 limit = self._timing.start_delay_tolerance_fraction * self._period_s
-                if abs(change) > limit:
+                if change > limit:
                     self._restart(
                         f"the first frame after a sequencer restart arrived {change * 1e3:+.1f} "
                         "ms off the delay measured at session start; its first trigger may "
                         "have been missed"
                     )
                     return False
+                if change < 0:
+                    # A missed first trigger can only lengthen the delay, and a host can
+                    # only deliver late. An earlier first frame means the baseline itself
+                    # came from a late delivery: keep the shortest delay seen instead of
+                    # rejecting every later run against it.
+                    self._baseline_start_delay_s = delay
+                    if change < -limit:
+                        self._event(
+                            "rwd_start_delay_measured",
+                            f"enable command to first frame {delay * 1e3:.2f} ms, "
+                            f"{-change * 1e3:.1f} ms shorter than first measured; the earlier "
+                            "frame was delivered late",
+                        )
         if self._last_emitted_s is None:
             run_start = 0.0
             # The first trigger lies between sending ENABLE and receiving its completed
