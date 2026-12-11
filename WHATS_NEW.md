@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.58 - 2026-12-11
+
+### Fixed
+
+- **The live SNR reading ignores gaps in the trace.** The live signal-to-noise reading
+  treated the last two minutes as evenly sampled, even when they spanned a dark window
+  of sequential excitation or a sequencer restart. The gap distorted the reading, which
+  is also written to the session log. It now uses only the stretch after the latest
+  gap, and shows no value until that stretch is a minute long.
+
 ## 0.4.57 - 2026-12-11
 
 ### Fixed

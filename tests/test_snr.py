@@ -42,3 +42,22 @@ def test_live_snr_uses_the_last_two_minutes_and_ignores_bleaching_drift() -> Non
     signal = 10 * np.sin(2 * math.pi * 1.0 * t)
     snr, _fs = live_snr(t, bleach + signal + rng.normal(0, 1, t.size))
     assert 50 < snr < 90
+
+
+def test_live_snr_uses_only_the_stretch_after_a_gap() -> None:
+    from driftless_photometry.snr import live_snr
+
+    rng = np.random.default_rng(4)
+    fs = 40.0
+    early = np.arange(0, 30, 1 / fs)
+    late = np.arange(40, 160, 1 / fs)  # a 10 s dark window, then 120 s of samples
+    times = np.concatenate([early, late])
+    values = 100 + rng.normal(0, 1, len(times))
+    values[: len(early)] += 50  # a level step across the gap would look like signal
+
+    with_gap, _ = live_snr(times, values)
+    clean, _ = live_snr(late, values[len(early) :])
+
+    assert with_gap == pytest.approx(clean)
+    short_after_gap, _ = live_snr(np.concatenate([late, late[-1] + 5 + early]), values)
+    assert np.isnan(short_after_gap)  # only 30 s after the last gap: too short

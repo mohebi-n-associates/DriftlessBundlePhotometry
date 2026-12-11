@@ -29,6 +29,8 @@ WINDOW_S = 120.0
 UPDATE_S = 60.0
 """...and is recomputed once a minute, so it stays steady."""
 MIN_WINDOW_S = 60.0
+GAP_PERIODS = 3.0
+"""A spacing over this many sample periods breaks the trace for the SNR window."""
 
 
 def _trapezoid(y: NDArray[np.float64], x: NDArray[np.float64]) -> float:
@@ -80,8 +82,9 @@ def spectral_snr(signal: Sequence[float] | NDArray[np.float64], fs: float) -> fl
 def live_snr(times: Sequence[float], values: Sequence[float]) -> tuple[float, float]:
     """(SNR, sampling rate) over the last ``WINDOW_S`` of a trace, detrended.
 
-    The rate comes from the samples' median spacing; SNR is NaN when the window is
-    shorter than ``MIN_WINDOW_S`` or the rate is below ``MIN_SAMPLING_HZ``.
+    The rate comes from the samples' median spacing. Only the stretch after the last gap
+    in the window is used; SNR is NaN when that stretch is shorter than ``MIN_WINDOW_S``
+    or the rate is below ``MIN_SAMPLING_HZ``.
     """
 
     t = np.asarray(times, dtype=np.float64)
@@ -91,7 +94,14 @@ def live_snr(times: Sequence[float], values: Sequence[float]) -> tuple[float, fl
     keep = t > t[-1] - WINDOW_S
     t, y = t[keep], y[keep]
     fs = 1.0 / float(np.median(np.diff(t))) if len(t) > 1 else float("nan")
-    if t[-1] - t[0] < MIN_WINDOW_S - 1.0 or not fs >= MIN_SAMPLING_HZ:
+    # The PSD assumes even sampling, so use only the latest stretch without a gap
+    # (a sequential-excitation dark window or a sequencer restart): a gap inside the
+    # window would be read as signal power.
+    gaps = np.flatnonzero(np.diff(t) > GAP_PERIODS / fs) if np.isfinite(fs) else []
+    if len(gaps):
+        start = int(gaps[-1]) + 1
+        t, y = t[start:], y[start:]
+    if len(t) < 10 or t[-1] - t[0] < MIN_WINDOW_S - 1.0 or not fs >= MIN_SAMPLING_HZ:
         return float("nan"), fs
     centered = t - t.mean()
     detrended = y - np.polyval(np.polyfit(centered, y, 2), centered)
