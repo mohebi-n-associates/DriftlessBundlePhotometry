@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.50 - 2026-12-11
+
+### Changed
+
+- **Development: the project's architecture rules match the code, and a test enforces
+  them.** The agent contract (`CLAUDE.md` / `AGENTS.md`) named two modules that do not
+  exist and left out the RWD device-check and output-program modules. It now names the
+  real modules and states that no Thorlabs camera implementation exists yet. A new test
+  checks that the protocol, timing, ROI, and acquisition modules load no device or GUI
+  library. No change to the application.
+
 ## 0.4.49 - 2026-12-11
 
 ### Changed
