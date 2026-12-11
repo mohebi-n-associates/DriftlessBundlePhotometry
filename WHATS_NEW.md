@@ -8,6 +8,23 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.42 - 2026-12-11
+
+### Added
+
+- **The simulator can inject faults, for testing.** `SimulatedRig(...,
+  faults=SimulatorFaults(...))` can drop exposures, damage controller records, add
+  delivery jitter, roll the controller's clock counter over, and disconnect the camera.
+  Tests now push each of these through a full recording into the saved NWB files,
+  including a clock rollover, which had only been tested piece by piece. Normal
+  simulator use is unchanged.
+
+### Fixed
+
+- **Simulator frame numbers no longer jump across dark windows.** With sequential
+  excitation the simulated camera's frame numbers skipped the time the LEDs were off,
+  unlike a real camera that is not triggered then.
+
 ## 0.4.41 - 2026-12-11
 
 ### Changed
