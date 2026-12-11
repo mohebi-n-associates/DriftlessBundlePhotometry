@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.8 - 2026-12-11
+
+### Fixed
+
+- **Development: the dated-folder test no longer fails at random.** It worked out the
+  recording's file names before starting it, but the recording stamps its own start
+  time, so a second boundary crossed during setup changed the names. This made the
+  CI checks for 0.4.5 fail on Windows and macOS. The test now reads the stamp from the
+  saved file. No change to the application.
+
 ## 0.4.7 - 2026-12-07
 
 ### Changed
