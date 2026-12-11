@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from driftless_photometry import __version__
 from driftless_photometry.acquisition import AcquisitionEngine
-from driftless_photometry.config import demo_config
+from driftless_photometry.config import SessionConfig, demo_config
 from driftless_photometry.hardware import (
     SimulatedRig,
     decode_rwd_usb_capture,
@@ -250,7 +253,13 @@ def _bench_record(args: argparse.Namespace, rig_factory=None, clock=time.monoton
         updates["output_directory"] = args.output
     if args.duration is not None:
         updates["recording_duration_s"] = args.duration
-    config = config.model_copy(update=updates) if updates else config
+    if updates:
+        # Validate the overrides: model_copy skips validation, and a snapshot with an
+        # out-of-range value then could not be re-imported from the NWB files.
+        try:
+            config = SessionConfig.model_validate({**config.model_dump(), **updates})
+        except ValidationError as error:
+            raise SystemExit(f"--bench-record settings are not valid: {error}") from error
     if rig_factory is None:
         from driftless_photometry.hardware.rwd_rig import RWDRig
 
@@ -335,6 +344,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--restart-every must be positive")
     if args.realtime and not args.headless:
         parser.error("--realtime requires --headless")
+    if args.duration is not None and not (math.isfinite(args.duration) and args.duration > 0):
+        parser.error("--duration must be a positive number of seconds")
+    if args.inspect_spools is not None and not args.inspect_spools.is_dir():
+        parser.error(f"--inspect-spools needs an existing folder: {args.inspect_spools}")
+    if args.recover_spool is not None and not args.recover_spool.is_dir():
+        parser.error(f"--recover-spool needs an existing spool folder: {args.recover_spool}")
     if args.check_devices:
         return _check_devices(args.port, args.report)
     if args.audit_recording is not None:

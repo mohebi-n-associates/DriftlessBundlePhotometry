@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.53 - 2026-12-11
+
+### Fixed
+
+- **Command-line mistakes give a clear message instead of a crash report.**
+  - A negative or non-numeric `--duration`, or a missing folder for `--inspect-spools`
+    or `--recover-spool`, now prints a usage message instead of a Python traceback.
+  - `--bench-record` now checks its `--output` and `--duration` overrides. A duration
+    beyond the 24-hour limit was accepted and then made the saved settings impossible
+    to reload from the NWB files.
+  - Restoring settings from older NWB files now finds a session's other ROI files even
+    when the session name contains `[`, `]`, or `*`.
+
 ## 0.4.52 - 2026-12-11
 
 ### Fixed
