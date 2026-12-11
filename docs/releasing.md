@@ -61,7 +61,9 @@ provenance attestations; it does not use a password or repository secret.
    Windows Setup `.exe`, and `SHA256SUMS.txt`, and that PyPI shows the same version.
 
 The workflow fails before publication when the tag, package version, README, or
-dated changelog section disagree. PyPI files are immutable; fix a failed or incorrect
+dated changelog section disagree. Every action is pinned to a commit SHA (Dependabot
+proposes updates), and assets are attached only after build-provenance attestation
+succeeds, which requires the repository to be public. PyPI files are immutable; fix a failed or incorrect
 release with a new version rather than trying to replace an uploaded file.
 
 ## Windows package details
