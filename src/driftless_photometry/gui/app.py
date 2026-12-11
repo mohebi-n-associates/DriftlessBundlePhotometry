@@ -37,6 +37,7 @@ def run_gui(
         auto_check_devices=True,
         demo_only=demo,
         check_updates_at_startup=True,
+        confirm_close_while_recording=True,
     )
     window.show()
     return app.exec()

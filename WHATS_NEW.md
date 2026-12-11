@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.33 - 2026-12-11
+
+### Changed
+
+- **Closing DBF during a recording asks first.** Closing the window (or Alt+F4) while
+  recording stopped and saved the recording straight away, so one stray click could
+  end a long experiment. DBF now asks "Stop and save the recording, then close?",
+  with **No** as the default. Closing during a preview, live view, or while the
+  recording is already stopping does not ask.
+
 ## 0.4.32 - 2026-12-11
 
 ### Added

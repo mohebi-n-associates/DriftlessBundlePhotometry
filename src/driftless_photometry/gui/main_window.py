@@ -415,8 +415,12 @@ class MainWindow(QMainWindow):
         default_system: str = "custom",
         demo_only: bool = False,
         check_updates_at_startup: bool = False,
+        confirm_close_while_recording: bool = False,
     ) -> None:
         super().__init__()
+        # The real application asks before a close stops a recording; headless tests
+        # close windows mid-operation and must not block on a dialog.
+        self._confirm_close_while_recording = confirm_close_while_recording
         # Free Qt objects only on this thread, never on an acquisition worker.
         install_main_thread_gc()
         self._demo_only = demo_only
@@ -5440,6 +5444,19 @@ class MainWindow(QMainWindow):
                 for check in checks.values():
                     check.setEnabled(True)
 
+    def _confirm_close_recording(self) -> bool:
+        """Ask before closing ends a recording; a stray click or Alt+F4 must not."""
+
+        answer = QMessageBox.question(
+            self,
+            "Stop the recording?",
+            "A recording is running. Closing DBF stops it, saves it, and turns the LEDs off.\n\n"
+            "Stop and save the recording, then close?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        return answer == QMessageBox.StandardButton.Yes
+
     def closeEvent(self, event: QCloseEvent) -> None:
         recovery = getattr(self, "_recovery_dialog", None)
         if recovery is not None and recovery._thread is not None:
@@ -5448,6 +5465,14 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         if self._device_thread is not None or self._thread is not None:
+            if (
+                self._confirm_close_while_recording
+                and not self._close_pending
+                and self._operation_kind == "recording"
+                and not self._confirm_close_recording()
+            ):
+                event.ignore()
+                return
             self._close_pending = True
             self.stop_recording()
             self.statusBar().showMessage("Closing after hardware cleanup and file validation…")
