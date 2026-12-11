@@ -11,6 +11,7 @@ from typing import Any
 from driftless_photometry import __version__
 
 _DEPENDENCIES = (
+    "h5py",
     "hdmf",
     "ndx-fiber-photometry",
     "ndx-ophys-devices",
@@ -73,6 +74,13 @@ def capture_runtime_provenance(
         except PackageNotFoundError:
             package_version = "not installed"
         dependencies.append((package, package_version))
+    # The HDF5 C library that writes the file, which h5py wheels bundle.
+    try:
+        import h5py
+
+        dependencies.append(("HDF5", str(h5py.version.hdf5_version)))
+    except ImportError:
+        dependencies.append(("HDF5", "not installed"))
     return RuntimeProvenance(
         application_version=__version__,
         python_version=platform.python_version(),

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -68,6 +69,7 @@ def discover_session_spools(
     root: Path,
     *,
     incomplete_only: bool = False,
+    on_error: Callable[[Path, Exception], None] | None = None,
 ) -> tuple[SpoolInspection, ...]:
     """Inspect explicitly suffixed spools under ``root`` and its older recording folders."""
 
@@ -78,7 +80,14 @@ def discover_session_spools(
     for candidate in session_spool_candidates(resolved):
         if not candidate.is_dir() or spool_in_use(candidate):
             continue  # a spool still being recorded is not interrupted
-        inspection = inspect_session_spool(candidate)
+        try:
+            inspection = inspect_session_spool(candidate)
+        except Exception as error:
+            # One damaged spool must not hide the others; the caller decides.
+            if on_error is None:
+                raise
+            on_error(candidate, error)
+            continue
         if not incomplete_only or not inspection.acquisition_complete:
             inspections.append(inspection)
     return tuple(inspections)
