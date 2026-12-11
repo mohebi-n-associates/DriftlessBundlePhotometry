@@ -1005,3 +1005,38 @@ def test_display_diagnostics_are_logged_as_system_events(tmp_path: Path) -> None
     engine.run(config, SimulatedRig(config), duration_s=0.5, on_progress=on_progress)
     log = next(tmp_path.rglob("*_session_log.txt")).read_text(encoding="utf-8")
     assert "roi_snr: fiber_01: 470 nm 25.10 over the last 120 s" in log
+
+
+def test_an_roi_too_small_for_any_pixel_is_refused_at_configuration(tmp_path: Path) -> None:
+    payload = demo_config(tmp_path, fiber_count=1).model_dump()
+    payload["rois"][0].update(center_x_px=10.5, center_y_px=10.5, radius_px=0.5)
+    with pytest.raises(ValidationError, match="greater than or equal to 1"):
+        SessionConfig.model_validate(payload)  # failed only at the first frame before
+
+
+def test_the_custom_frame_rate_is_bounded(tmp_path: Path) -> None:
+    payload = demo_config(tmp_path, fiber_count=1).model_dump()
+    payload["camera"]["requested_fps"] = 1_000_000
+    with pytest.raises(ValidationError, match=r"between 1 and 1000 Hz"):
+        SessionConfig.model_validate(payload)
+
+
+def test_frames_above_the_bit_depth_are_reported_once(tmp_path: Path) -> None:
+    import dataclasses
+
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+
+    class MsbAlignedRig(SimulatedRig):
+        def packets(self, duration_s, **kwargs):
+            for packet in super().packets(duration_s, **kwargs):
+                if packet.frame is not None:
+                    image = (packet.frame.image.astype(np.uint32) << 4).clip(0, 65535)
+                    frame = dataclasses.replace(packet.frame, image=image.astype(np.uint16))
+                    packet = dataclasses.replace(packet, frame=frame)
+                yield packet
+
+    result = AcquisitionEngine().run(config, MsbAlignedRig(config), duration_s=0.5)
+
+    with NWBHDF5IO(result.reports[0].path, mode="r", load_namespaces=True) as io:
+        events = io.read().events["system_events"].to_dataframe()
+    assert list(events["event"]).count("camera_values_over_bit_depth") == 1

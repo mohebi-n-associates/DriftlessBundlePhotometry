@@ -537,6 +537,8 @@ class AcquisitionEngine:
         last_controller_tick = -1
         last_timestamp = -np.inf
         last_frame_ids: dict[int, int] = {}
+        over_range_reported = False
+        bit_maximum = (1 << config.camera.bit_depth) - 1
         first_transport_offset_s: float | None = None
         clock_residual_s = 0.0
         maximum_absolute_clock_residual_s = 0.0
@@ -730,6 +732,20 @@ class AcquisitionEngine:
                     config.camera.width_px,
                 ):
                     raise RuntimeError("camera frame shape changed during acquisition")
+                if not over_range_reported and int(packet.image.max()) > bit_maximum:
+                    # MSB-aligned or wrong-depth data reads as saturated everywhere; say so
+                    # once rather than let every ROI look silently clipped.
+                    over_range_reported = True
+                    spool.submit_system_event(
+                        SystemEvent(
+                            timestamp,
+                            "camera_values_over_bit_depth",
+                            f"camera {packet.exposure.camera_index} frame {packet.frame_id} "
+                            f"holds {int(packet.image.max())}, above the configured "
+                            f"{config.camera.bit_depth}-bit maximum {bit_maximum}; check the "
+                            "camera's pixel format",
+                        )
+                    )
                 extracted = extract_circular_rois(
                     packet.image,
                     rois_for_camera(config.enabled_rois, packet.exposure.camera_index),
