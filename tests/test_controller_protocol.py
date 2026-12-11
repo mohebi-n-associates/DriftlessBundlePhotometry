@@ -1,3 +1,4 @@
+import sys
 import zlib
 
 import pytest
@@ -102,6 +103,7 @@ def test_guard_refuses_a_ready_without_version_and_firmware() -> None:
         guard.observe(ControllerMessage(MessageType.READY, 0, {"protocol_version": 2}))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="non-Windows boundary test")
 def test_thorlabs_sdk_is_lazy_and_fails_helpfully_off_windows() -> None:
     status = sdk_status()
     assert status.platform_supported is False

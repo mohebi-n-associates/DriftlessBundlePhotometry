@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.61 - 2026-12-11
+
+### Fixed
+
+- **Development: a macOS-only test no longer runs, and fails, on Windows.** A test of
+  how DBF reports the Thorlabs camera SDK as unavailable on non-Windows systems lost
+  its "skip on Windows" marker in 0.4.41, so the Windows test runs failed. No change to
+  the application.
+
 ## 0.4.60 - 2026-12-11
 
 ### Fixed
