@@ -713,6 +713,26 @@ def test_each_roi_file_keeps_only_its_assigned_ttl_inputs(tmp_path: Path) -> Non
         SessionConfig.model_validate(payload)
 
 
+def test_a_ttl_input_assigned_only_to_disabled_rois_reaches_every_enabled_file(
+    tmp_path: Path,
+) -> None:
+    payload = demo_config(tmp_path, fiber_count=2, width_px=48, height_px=24).model_dump()
+    payload["rois"][1]["enabled"] = False
+    payload["ttl_inputs"] = [
+        {"line": 1, "label": "lever_a", "fiber_ids": ["fiber_01"]},
+        {"line": 2, "label": "lever_b", "fiber_ids": ["fiber_02"]},  # fiber_02 is off
+    ]
+    config = SessionConfig.model_validate(payload)
+    assert config.ttl_lines_for("fiber_01") == {1, 2}
+
+    result = AcquisitionEngine().run(config, SimulatedRig(config), duration_s=3.5)
+
+    (report,) = result.reports
+    with NWBHDF5IO(report.path, mode="r", load_namespaces=True) as io:
+        lines = set(io.read().events["ttl_edges"].to_dataframe()["line"])
+    assert lines == {1, 2}  # before 0.4.11 line 2's edges reached no file at all
+
+
 def test_each_animal_gets_a_dated_folder_with_its_nwbs_log_settings_and_roi_maps(
     tmp_path: Path,
 ) -> None:
