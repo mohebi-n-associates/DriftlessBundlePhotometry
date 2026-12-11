@@ -237,7 +237,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.33"
+    assert __version__ == "0.4.34"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2598,3 +2598,51 @@ def test_gui_startup_check_stays_quiet_when_up_to_date_or_offline(
     qtbot.addWidget(demo)
     qtbot.wait(100)
     assert calls == [1]  # demo mode never looks online
+
+
+def test_gui_skips_undrawable_trace_points_without_dropping_the_batch(
+    qtbot, tmp_path: Path
+) -> None:
+    from driftless_photometry.live_trace import LiveTracePoint
+
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    window._prepare_trace_curves(window._build_config())
+    fiber = next(iter(window._trace_roi_indices))
+    wavelength = next(key[0] for key in window._trace_times)
+
+    window._append_live_trace_points(
+        [
+            LiveTracePoint(1.0, fiber, wavelength, 10.0),
+            LiveTracePoint(0.5, fiber, wavelength, 11.0),  # out of order
+            LiveTracePoint(1.1, "no_such_fiber", wavelength, 12.0),
+            LiveTracePoint(1.2, fiber, wavelength, 13.0),  # still drawn
+        ]
+    )
+
+    key = (wavelength, window._trace_roi_indices[fiber])
+    assert list(window._trace_times[key]) == [1.0, 1.2]
+    assert window.skipped_display_points == 2
+    assert "not drawn" in window.statusBar().currentMessage()
+
+
+def test_error_hook_logs_slot_exceptions_and_tells_the_operator(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    import sys
+
+    from driftless_photometry.gui.app import install_error_hook
+    from driftless_photometry.settings import settings_root
+
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    monkeypatch.setattr(sys, "excepthook", lambda *_args: None)
+    install_error_hook(window)
+    try:
+        raise ValueError("display went wrong")
+    except ValueError:
+        sys.excepthook(*sys.exc_info())
+
+    assert "display went wrong" in window.statusBar().currentMessage()
+    log = (settings_root() / "logs" / "dbf-errors.log").read_text(encoding="utf-8")
+    assert "Unexpected error" in log and "display went wrong" in log

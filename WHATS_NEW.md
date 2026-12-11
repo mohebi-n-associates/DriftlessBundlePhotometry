@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.34 - 2026-12-11
+
+### Fixed
+
+- **Unexpected errors are logged and shown.** The installed app has no console window,
+  so an error inside the display code went nowhere and the window simply stopped
+  updating part of the display. Such errors are now written to `logs/dbf-errors.log`
+  in the settings folder, and the status bar says what happened.
+- **One bad live trace point no longer freezes the rest of the display update.** A
+  point that arrived out of order, or for a trace that is not shown, stopped the whole
+  batch, including TTL edges, marks, and images, from being drawn. Such points are now
+  skipped and counted in the status bar. Recorded data were never affected.
+
 ## 0.4.33 - 2026-12-11
 
 ### Changed

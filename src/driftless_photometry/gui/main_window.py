@@ -4948,10 +4948,17 @@ class MainWindow(QMainWindow):
     def _append_live_trace_points(self, points: Sequence[LiveTracePoint]) -> None:
         affected_wavelengths: set[int] = set()
         latest_s = -np.inf
+        skipped = 0
         for point in points:
+            # A point the display cannot place is skipped and counted, never raised: an
+            # exception here dropped the rest of the batch (edges, marks, images) from
+            # the display, silently in the packaged app. Recorded data are unaffected.
             roi_index = self._trace_roi_indices.get(point.fiber_id)
-            if roi_index is None:
-                raise ValueError(f"live trace references unknown fiber_id {point.fiber_id!r}")
+            key = (point.wavelength_nm, roi_index)
+            times = self._trace_times.get(key)
+            if roi_index is None or times is None or (times and point.timestamp_s <= times[-1]):
+                skipped += 1
+                continue
             self._signal_monitor.add(roi_index, point.wavelength_nm, point.timestamp_s, point.value)
             if self._snr_enabled:
                 buffer = self._snr_buffers.setdefault((point.wavelength_nm, roi_index), deque())
@@ -4961,14 +4968,6 @@ class MainWindow(QMainWindow):
                 if self._snr_first_s is None:
                     self._snr_first_s = point.timestamp_s
             latest_s = max(latest_s, point.timestamp_s)
-            key = (point.wavelength_nm, roi_index)
-            if key not in self._trace_times:
-                raise ValueError(
-                    f"live trace references inactive wavelength {point.wavelength_nm} nm"
-                )
-            times = self._trace_times[key]
-            if times and point.timestamp_s <= times[-1]:
-                raise ValueError("live trace timestamps must increase per fiber/wavelength")
             times.append(point.timestamp_s)
             self._trace_values[key].append(point.value)
             if key in self._trace_means:
@@ -5016,7 +5015,13 @@ class MainWindow(QMainWindow):
                 else max(self._trace_latest_s, point.timestamp_s)
             )
             affected_wavelengths.add(point.wavelength_nm)
-        if points:
+        if skipped:
+            self.skipped_display_points = getattr(self, "skipped_display_points", 0) + skipped
+            self.statusBar().showMessage(
+                f"{self.skipped_display_points} live trace point(s) arrived out of order or "
+                "for an inactive trace and were not drawn; recorded data are unaffected"
+            )
+        if points and np.isfinite(latest_s):
             self._check_signals(latest_s)
             self._update_snr(latest_s)
         if self._trace_first_s is not None and self._trace_latest_s is not None:
