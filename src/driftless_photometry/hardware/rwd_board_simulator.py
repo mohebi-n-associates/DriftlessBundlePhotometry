@@ -103,6 +103,8 @@ class SimulatedRWDBoard:
         self.is_open = True
         self.failed = False
         self.drop_acks = 0
+        self.lose_replies_to: Callable[[RWDMessage], bool] | None = None
+        """Carry out matching commands but lose their ack and confirmation on the way back."""
         self.silent = False
         self.corrupt_confirmations = False
         self.edge_retransmissions = 0
@@ -231,6 +233,13 @@ class SimulatedRWDBoard:
         if self.drop_acks:
             self.drop_acks -= 1
             return
+        mark = len(self._outbox)
+        self._execute(message)
+        if self.lose_replies_to is not None and self.lose_replies_to(message):
+            del self._outbox[mark:]  # carried out, but the host hears nothing back
+            self._last_frame_start = min(self._last_frame_start, mark)
+
+    def _execute(self, message: RWDMessage) -> None:
         self._ack(message)
         data, state, function = message.data, self.state, message.function
         if function is RWDFunction.VERSION_QUERY:

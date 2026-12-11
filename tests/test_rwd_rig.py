@@ -1,5 +1,6 @@
 import threading
 from collections import Counter
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -867,3 +868,39 @@ def test_rwd_rig_rejects_a_missed_first_trigger_for_410_470_at_120_hz(tmp_path: 
     frames = frames_of(packets)
     assert frames[0].exposure.wavelength_nm is W410  # nothing from run 0 was recorded
     assert [f.exposure.wavelength_nm for f in frames[:4]] == [W410, W470, W410, W470]
+
+
+def _enables(board) -> list[RWDMessage]:
+    return [m for m in board.commands(RWDFunction.DEVICE_ENABLE) if m.data[0] == 1]
+
+
+def test_an_unanswered_sequencer_enable_is_never_resent_to_a_running_board(
+    tmp_path: Path,
+) -> None:
+    clean = Bench(_config(tmp_path / "clean"))
+    clean.run(1.0)
+    recording_enable = len(_enables(clean.board)) - 1  # the last one starts the run
+
+    bench = Bench(_config(tmp_path / "lost"))
+    seen: list[int] = []
+
+    def lose_recording_enable(message: RWDMessage) -> bool:
+        if message.function is not RWDFunction.DEVICE_ENABLE or message.data[0] != 1:
+            return False
+        seen.append(message.sequence)
+        return len(seen) - 1 == recording_enable
+
+    bench.board.lose_replies_to = lose_recording_enable
+    packets = bench.run(1.0)
+
+    # The board carried out the enable but its answer was lost: DBF stopped the
+    # sequencer before enabling again, rather than sending a second enable to it running.
+    sent = bench.board.commands(RWDFunction.DEVICE_ENABLE)
+    states = [m.data[0] for m in sent]
+    assert all(not (a == 1 and b == 1) for a, b in pairwise(states))
+    events = {event.event: event.detail for event in events_of(packets)}
+    assert "went unanswered" in events["rwd_enable_retried"]
+    frames = frames_of(packets)
+    assert len(frames) >= 15
+    assert [f.exposure.sequence for f in frames] == list(range(len(frames)))
+    bench.assert_all_off()

@@ -442,7 +442,12 @@ FTDI virtual COM port, 115200 baud, 8 data bits, no parity, 1 stop bit.
 - **Types:** `0` error, `1` command, `2` ack, `3` reply, `4` info.
 - **Acknowledgement:** OFRS acks every received command or reply by echoing its
   sequence, function, and data with type `2`. It resends its own unacknowledged
-  commands up to three times.
+  commands up to three times. DBF resends the same way, except the sequencer enable:
+  if only its acknowledgement was lost, the board is already running, and a second
+  enable might restart its LED cycle (not measured). From 0.4.68 an unanswered enable
+  is followed by a disable, a drain of the frames it triggered, and one fresh enable
+  (`rwd_enable_retried`). Bench check still to do: what a repeated enable does to a
+  running R821.
 - **Handshake:** OFRS sends `VERSION_QUERY` and `QUERY_MODEL`. The board's
   `VERSION_DETAIL_REPLY` must carry ASCII `OFRS` in data bytes 4–7. OFRS then enables
   the sequencer.

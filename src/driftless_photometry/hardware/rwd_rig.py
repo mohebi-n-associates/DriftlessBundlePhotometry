@@ -620,7 +620,7 @@ class _RWDSession:
         # The board reports TTL inputs only while its sequencer runs, so arm it dark.
         for command in self._plan.dark_commands():
             self._transport.command(command)
-        self._transport.command(device_enable(True))
+        self._enable_sequencer(service_outputs=False)
         frames = other_edges = 0
         trigger = None
         try:
@@ -692,7 +692,7 @@ class _RWDSession:
         discarded += self._drain_frames()
         for command in self._plan.dark_commands():
             self._transport.command(command)
-        self._transport.command(device_enable(True))
+        self._enable_sequencer()
         self._tracker = None
         if self._run_last_host_s is not None and self._last_emitted_s is not None:
             # The last frame arrived one start delay after its trigger.
@@ -828,11 +828,39 @@ class _RWDSession:
         self._run_start_s = None
         self._run_sequence_base = self._last_sequence + 1
         self._brightness.start_segment(self._run_index)
-        # Stamp before sending: the confirmation returns through the FTDI latency timer
-        # (up to 16 ms by default), but the board starts as soon as the command arrives.
-        self._enabled_host_s = self._clock()
-        self._transport.command(device_enable(True))
+        self._enabled_host_s = self._enable_sequencer()
         self._tracker = RWDSegmentTracker(self._plan, enabled_host_s=self._enabled_host_s)
+
+    def _enable_sequencer(self, *, service_outputs: bool = True) -> float:
+        """Start the sequencer exactly once; return the host time it was told to start.
+
+        The enable is never resent blindly: if only its acknowledgement was lost, the
+        board is already running, and a second enable may restart its LED cycle (not
+        measured on the R821) with a phase error the timestamp check cannot always see.
+        So an unanswered enable is followed by a disable, a drain of any frames it
+        triggered, and one fresh enable from a known stopped state.
+        """
+
+        for attempt in range(2):
+            # Stamp before sending: the confirmation returns through the FTDI latency
+            # timer (up to 16 ms by default), but the board starts on arrival.
+            stamp = self._clock()
+            try:
+                self._transport.command(device_enable(True), resends=0)
+            except AcquisitionFault as error:
+                if attempt:
+                    raise
+                self._transport.command(device_enable(False))
+                discarded = self._drain_frames(service_outputs=service_outputs)
+                self._event(
+                    "rwd_enable_retried",
+                    f"the sequencer enable went unanswered ({error}); stopped the "
+                    f"sequencer, discarded {discarded} frame(s) it may have triggered, "
+                    "and enabled it again",
+                )
+                continue
+            return stamp
+        raise AssertionError("unreachable")
 
     def _restart(self, reason: str) -> None:
         if self._run_emitted == 0:

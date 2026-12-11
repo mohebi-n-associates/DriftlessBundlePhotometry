@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.68 - 2026-12-11
+
+### Fixed
+
+- RWD: when the board's answer to "start the sequencer" is lost, DBF no longer sends
+  the start again to a board that may already be running, which could restart its LED
+  cycle mid-exposure. It stops the sequencer, discards any frames it triggered, and
+  starts it once more. The recording notes this as an `rwd_enable_retried` event.
+
 ## 0.4.67 - 2026-12-11
 
 ### Fixed
