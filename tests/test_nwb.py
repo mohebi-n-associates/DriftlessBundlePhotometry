@@ -508,3 +508,81 @@ def test_runtime_provenance_names_the_hdf5_library() -> None:
 
     versions = dict(capture_runtime_provenance(adapter_name="test").dependencies)
     assert "h5py" in versions and versions["HDF5"].count(".") == 2
+
+
+def _inspector_message(check: str, object_name: str):
+    from nwbinspector import Importance, InspectorMessage
+
+    return InspectorMessage(
+        message="test",
+        importance=Importance.CRITICAL,
+        check_function_name=check,
+        object_type="TimeSeries",
+        object_name=object_name,
+        location=f"/acquisition/{object_name}",
+    )
+
+
+def test_only_the_raw_frames_are_excused_from_the_orientation_check() -> None:
+    from driftless_photometry.storage.nwb import _expected_inspector_message
+
+    assert _expected_inspector_message(
+        _inspector_message("check_data_orientation", "camera_frames")
+    )
+    for message in (
+        _inspector_message("check_data_orientation", "raw_fluorescence_470"),
+        _inspector_message("check_data_orientation", "led_470_commanded_voltage"),
+        _inspector_message("check_timestamps_ascending", "camera_frames"),
+    ):
+        assert not _expected_inspector_message(message)
+
+
+# Every Inspector message a DBF file draws below CRITICAL, and why it is accepted. A new
+# one fails this test, so it is looked at rather than lost under the CRITICAL threshold.
+ACCEPTED_INSPECTOR_MESSAGES = {
+    # Operator decisions: DBF does not collect these, and placeholders would be false.
+    ("check_subject_age", "Subject"),
+    ("check_subject_species_exists", "Subject"),
+    ("check_experiment_description", "NWBFile"),
+    ("check_institution", "NWBFile"),
+    # Experimenter is free text, not always "Last, First".
+    ("check_experimenter_form", "NWBFile"),
+    # The contract requires explicit timestamps even when they happen to be regular.
+    ("check_regular_timestamps", "CommandedVoltageSeries"),
+    ("check_regular_timestamps", "FiberPhotometryResponseSeries"),
+    ("check_regular_timestamps", "ImageSeries"),
+    ("check_regular_timestamps", "TimeSeries"),  # RWD led_<nm>_commanded_power
+    # "photometry" is the module's documented name; each file holds one ROI row.
+    ("check_processing_module_name", "ProcessingModule"),
+    ("check_single_row", "DynamicTable"),
+    # camera_frames is [time, y, x]; a short recording has fewer frames than rows.
+    ("check_data_orientation", "ImageSeries"),
+}
+
+
+@pytest.mark.parametrize("system", ["custom", "rwd"])
+def test_inspector_messages_at_every_level_are_known(tmp_path: Path, system: str) -> None:
+    from nwbinspector import Importance, inspect_nwbfile
+    from rwd_bench import Bench, rwd_config
+
+    from driftless_photometry.acquisition import AcquisitionEngine
+    from driftless_photometry.hardware import SimulatedRig
+
+    if system == "rwd":
+        config = rwd_config(tmp_path, fiber_count=2)
+        rig = Bench(config).rig
+    else:
+        config = demo_config(tmp_path, fiber_count=2, width_px=64, height_px=48, raw_capture=True)
+        rig = SimulatedRig(config, seed=1)
+    result = AcquisitionEngine().run(config, rig, duration_s=0.3 if system == "custom" else 1.0)
+
+    found = {
+        (message.check_function_name, message.object_type)
+        for report in result.reports
+        for message in inspect_nwbfile(
+            report.path,
+            skip_validate=True,
+            importance_threshold=Importance.BEST_PRACTICE_SUGGESTION,
+        )
+    }
+    assert found <= ACCEPTED_INSPECTOR_MESSAGES, found - ACCEPTED_INSPECTOR_MESSAGES

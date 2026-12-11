@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.66 - 2026-12-11
+
+### Fixed
+
+- The NWB Inspector's data-orientation check now applies to every series except the
+  raw camera frames. It used to be switched off for the whole file, so a transposed
+  trace would have been saved without complaint.
+
+### Changed
+
+- The tests now run the Inspector at every importance level on Custom and RWD
+  recordings and fail on any message not on a documented list of accepted ones.
+
 ## 0.4.65 - 2026-12-11
 
 ### Fixed
