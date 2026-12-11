@@ -550,6 +550,28 @@ def test_rwd_rig_sequential_excitation_records_lit_windows_and_dark_ttl(tmp_path
     bench.assert_all_off()
 
 
+def test_rwd_rig_keeps_ttl_edges_far_inside_a_long_dark_window(tmp_path: Path) -> None:
+    bench = Bench(_config(tmp_path, (W410, W470)))
+    connected = bench.clock.now_s
+    times = [connected + 4.0 + k * 0.5 for k in range(4)]  # over 2 s from any frame
+    for at_s in times:
+        bench.board.schedule_input_edge(1, True, at_s)
+        bench.board.schedule_input_edge(1, False, at_s + 0.1)
+
+    packets = list(bench.rig.packets(10.5, cycle=ExcitationCycle(on_s=1.0, off_s=8.0)))
+
+    edges = [edge for packet in packets for edge in packet.ttl_edges]
+    assert [edge.edge for edge in edges] == ["rising", "falling"] * 4
+    assert [edge.timestamp_s for edge in edges[::2]] == pytest.approx(
+        [bench.session_s(at_s) for at_s in times], abs=0.005
+    )
+    names = [event.event for event in events_of(packets)]
+    assert "rwd_ttl_edges_unaligned" not in names
+    aligned = next(e for e in events_of(packets) if e.event == "rwd_ttl_clock_aligned")
+    assert "frames" in aligned.detail and "s away were used" in aligned.detail
+    bench.assert_all_off()
+
+
 def _outputs_config(tmp_path: Path, *outputs: RWDTTLOutputConfig) -> SessionConfig:
     payload = _config(tmp_path, (W410, W470)).model_dump()
     payload["source"] = RWDSourceConfig(ttl_outputs=outputs).model_dump()

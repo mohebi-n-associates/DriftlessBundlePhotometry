@@ -1115,7 +1115,14 @@ class _RWDSession:
                 "rwd_ttl_clock_aligned",
                 f"session zero is board tick {self._ttl.offset_s * 1e3:.3f} ms, estimated "
                 f"from {self._ttl.edges_used} edge(s) and frame arrival times; edges keep "
-                "their raw board ticks",
+                "their raw board ticks"
+                + (
+                    f"; no frame was within {self._ttl.window_s:g} s of an edge, so frames "
+                    f"{self._ttl.anchor_distance_s:.1f} s away were used and board/host clock "
+                    "drift adds to the offset's uncertainty"
+                    if self._ttl.anchor_distance_s > self._ttl.window_s
+                    else ""
+                ),
             )
         for aligned in released:
             ttl = self._ttl_lines.get(aligned.edge.line)
