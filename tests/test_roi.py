@@ -154,3 +154,23 @@ def test_labeled_roi_maps_name_each_circle_in_its_colour() -> None:
     assert (labeled[:100, 100:200] == (67, 214, 223)).all(axis=2).any()
     assert (labeled[15 + 20 :, 350:550] == (183, 229, 50)).all(axis=2).any()
     assert not changed[: max(0, 15 - 20 - text_height), :].any()
+
+
+def test_hardware_crop_contains_every_mask_pixel() -> None:
+    from driftless_photometry.roi import circular_mask, roi_bounding_box
+
+    roi = ROIConfig(
+        fiber_id="f",
+        label="F",
+        animal_id="animal-01",
+        brain_region="NAc",
+        sensor_type="dLight1.3b",
+        center_x_px=10,
+        center_y_px=10,
+        radius_px=5,
+    )
+    mask = circular_mask((40, 40), roi)
+    left, top, width, height = roi_bounding_box((roi,), (40, 40))
+
+    inside = mask[top : top + height, left : left + width].sum()
+    assert inside == mask.sum()  # 2 of 81 pixels fell outside before 0.4.54

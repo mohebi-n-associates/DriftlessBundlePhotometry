@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import lru_cache
-from math import ceil, floor
+from math import floor
 
 import numpy as np
 from numpy.typing import NDArray
@@ -123,8 +123,12 @@ def roi_bounding_box(
     height, width = frame_shape
     left = max(0, floor(min(roi.center_x_px - roi.radius_px for roi in rois)) - margin_px)
     top = max(0, floor(min(roi.center_y_px - roi.radius_px for roi in rois)) - margin_px)
-    right = min(width, ceil(max(roi.center_x_px + roi.radius_px for roi in rois)) + margin_px)
-    bottom = min(height, ceil(max(roi.center_y_px + roi.radius_px for roi in rois)) + margin_px)
+    # Exclusive ends one past the last pixel the mask can include: the mask takes pixels
+    # at exactly the radius, so ceil() alone dropped them when centre + radius was whole.
+    right = min(width, floor(max(roi.center_x_px + roi.radius_px for roi in rois)) + 1 + margin_px)
+    bottom = min(
+        height, floor(max(roi.center_y_px + roi.radius_px for roi in rois)) + 1 + margin_px
+    )
     return left, top, right - left, bottom - top
 
 
