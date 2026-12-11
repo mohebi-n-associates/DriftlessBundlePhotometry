@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.51 - 2026-12-11
+
+### Changed
+
+- **Readme and release guide corrected.**
+  - The readme now opens with what DBF is before the PC-preparation advice.
+  - It no longer says every exposure records a commanded voltage: RWD records percent
+    power.
+  - The release guide gives the exact command for the annotated release tag it asks
+    for (some earlier tags were made without it) and says where release notes come
+    from.
+
 ## 0.4.50 - 2026-12-11
 
 ### Changed

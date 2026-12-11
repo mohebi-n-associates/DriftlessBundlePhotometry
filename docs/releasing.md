@@ -48,9 +48,12 @@ provenance attestations; it does not use a password or repository secret.
    python tools/release.py check v<project-version>
    ```
 
-4. Commit the release preparation, create and push the matching annotated tag, then
-   create a GitHub release from that tag. Publishing the GitHub release starts the
-   protected workflow.
+4. Commit the release preparation, create and push the matching annotated tag
+   (`git tag -a v<version> -m "DBF <version>"`, then `git push origin v<version>`; some
+   earlier tags were lightweight by mistake), then create a GitHub release from that tag.
+   Publishing the GitHub release starts the protected workflow. Release notes come from
+   the version's section in `WHATS_NEW.md`; `docs/releases/` holds notes only for 0.2.0
+   and 0.2.1.
 5. The workflow first runs the whole CI workflow (lint, tests on Windows and macOS
    with Python 3.11–3.13, wheel smoke tests) on the release tag. Nothing is built or
    published unless every job passes. A release whose CI fails publishes nothing; fix
