@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.45 - 2026-12-11
+
+### Fixed
+
+- **The recovery copy no longer syncs empty logs to disk.** Since 0.4.12 the event logs
+  are saved to disk before each update of the recovery copy's counts. That was done
+  for all four logs every time, even when nothing had been written to them, adding
+  needless disk waits early in a recording. It is enough to sync the logs that changed,
+  which keeps the same crash safety. On a slow Windows build machine the extra waits
+  made a test's small queue overflow.
+
 ## 0.4.44 - 2026-12-11
 
 ### Changed

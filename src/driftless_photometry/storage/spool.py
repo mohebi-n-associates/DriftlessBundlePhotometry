@@ -213,6 +213,8 @@ class SessionSpool:
         )
         # The event logs open on the writer thread; every manifest write syncs them first.
         self._open_logs: tuple[IO[str], ...] = ()
+        # Logs written since their last fsync; only these need syncing.
+        self._dirty_logs: set[int] = set()
         self._write_manifest()
         self._thread = threading.Thread(
             target=self._worker,
@@ -451,6 +453,7 @@ class SessionSpool:
     def _write_ttl(self, ttl_file: IO[str], edge: TTLEdge) -> None:
         ttl_file.write(json.dumps(asdict(edge), separators=(",", ":")) + "\n")
         ttl_file.flush()
+        self._dirty_logs.add(id(ttl_file))
         self._manifest["ttl_edge_count"] = int(self._manifest["ttl_edge_count"]) + 1
 
     def _write_invalid_time(
@@ -460,16 +463,19 @@ class SessionSpool:
     ) -> None:
         invalid_file.write(json.dumps(asdict(interval), separators=(",", ":")) + "\n")
         invalid_file.flush()
+        self._dirty_logs.add(id(invalid_file))
         self._manifest["invalid_time_count"] = int(self._manifest["invalid_time_count"]) + 1
 
     def _write_line(self, log_file: IO[str], record: dict, count_key: str) -> None:
         log_file.write(json.dumps(record, separators=(",", ":")) + "\n")
         log_file.flush()
+        self._dirty_logs.add(id(log_file))
         self._manifest[count_key] = int(self._manifest[count_key]) + 1
 
     def _write_system_event(self, system_file: IO[str], event: SystemEvent) -> None:
         system_file.write(json.dumps(asdict(event), separators=(",", ":")) + "\n")
         system_file.flush()
+        self._dirty_logs.add(id(system_file))
         self._manifest["system_event_count"] = int(self._manifest["system_event_count"]) + 1
 
     def _commit_timed_chunk(self, items: list[_FrameWork]) -> None:
@@ -608,8 +614,10 @@ class SessionSpool:
         # a power loss a log shorter than its fsynced count made the whole spool fail to
         # load. Lines written after this sync are simply extra, which loading accepts.
         for log in self._open_logs:
-            log.flush()
-            os.fsync(log.fileno())
+            if id(log) in self._dirty_logs:
+                log.flush()
+                os.fsync(log.fileno())
+        self._dirty_logs.clear()
         _atomic_write_json(self.path / "manifest.json", self._manifest)
 
 
