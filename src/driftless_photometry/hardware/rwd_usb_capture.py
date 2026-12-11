@@ -218,7 +218,20 @@ def _pcap_records(stream: BinaryIO) -> Iterator[tuple[float, int, bytes]]:
 
 
 def read_usbpcap_packets(path: Path) -> Iterator[USBPcapPacket]:
-    """Yield USBPcap packets from a pcapng or pcap file; other link types are skipped."""
+    """Yield USBPcap packets from a pcapng or pcap file; other link types are skipped.
+
+    A damaged file raises ``RWDUSBCaptureError``, never a bare parsing error.
+    """
+
+    try:
+        yield from _read_usbpcap_packets(path)
+    except (struct.error, ValueError, IndexError) as error:
+        if isinstance(error, RWDUSBCaptureError):
+            raise
+        raise RWDUSBCaptureError(f"{path} is damaged: {error}") from error
+
+
+def _read_usbpcap_packets(path: Path) -> Iterator[USBPcapPacket]:
 
     with path.open("rb") as stream:
         magic = stream.read(4)

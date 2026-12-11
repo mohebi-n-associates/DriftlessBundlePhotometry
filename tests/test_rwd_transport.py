@@ -377,3 +377,56 @@ def test_poll_never_waits_on_an_idle_link() -> None:
     transport._read_once(block=False)
 
     assert link.reads == 0
+
+
+def test_ctrl_c_during_the_off_sequence_still_turns_everything_off(
+    clock: SteppingClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    board = _board(clock)
+    transport = _transport(board, clock)
+    transport.open()
+    _light_on(transport)
+    real_command = transport.command
+    calls = {"n": 0}
+
+    def interrupted_once(body, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise KeyboardInterrupt
+        return real_command(body, **kwargs)
+
+    monkeypatch.setattr(transport, "command", interrupted_once)
+    with pytest.raises(KeyboardInterrupt):
+        transport.close()
+
+    # Before 0.4.60 the remaining commands were skipped, leaving LEDs enabled.
+    assert not any(board.state.led_enabled.values())
+    assert not any(board.state.led_value.values())
+
+
+def test_no_rwd_commands_go_to_a_port_that_never_answered_as_rwd(clock: SteppingClock) -> None:
+    board = _board(clock, heartbeat_interval_s=1.0)
+    board.silent = True  # a different FTDI device: it never sends an RWD frame
+
+    with pytest.raises(AcquisitionFault):
+        _transport(board, clock).open()
+
+    sent = {message.function for message in board.received}
+    assert RWDFunction.DEVICE_ENABLE not in sent and RWDFunction.LED_ENABLE not in sent
+
+
+def test_board_error_reports_are_surfaced() -> None:
+    from driftless_photometry.hardware.rwd_controller_protocol import RWDMessage
+
+    clock = SteppingClock()
+    board = SimulatedRWDBoard(clock=clock)
+    transport = RWDControllerTransport("COM9", serial_factory=lambda _: board, clock=clock)
+    transport.open()
+    board.inject_raw(
+        encode_rwd_message(RWDMessage(RWDMessageType.ERROR, 5, RWDFunction.LED_VALUE, b"\x01"))
+    )
+
+    result = transport.poll()
+
+    assert any("reported an error for LED_VALUE" in notice for notice in result.notices)
+    transport.close()

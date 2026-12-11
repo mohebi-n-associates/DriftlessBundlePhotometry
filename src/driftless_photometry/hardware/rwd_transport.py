@@ -148,6 +148,8 @@ class RWDPollResult:
     malformed: tuple[RWDMalformedFrame, ...] = ()
     retransmissions: int = 0
     """Board messages received again with a sequence already seen (acked, not reused)."""
+    notices: tuple[str, ...] = ()
+    """Board error reports and messages DBF does not use, for the session log."""
 
 
 class RWDControllerTransport:
@@ -193,6 +195,8 @@ class RWDControllerTransport:
         self._recent_board_messages: deque[tuple[int, int, bytes]] = deque(maxlen=64)
         self._retransmissions = 0
         self._last_controller_frame_s = 0.0
+        self._rwd_frame_seen = False
+        self._notices: list[str] = []
         self._last_host_heartbeat_s = 0.0
         self.identity: RWDControllerIdentity | None = None
 
@@ -268,7 +272,13 @@ class RWDControllerTransport:
                 AcquisitionFaultCode.CONTROLLER_DISCONNECT,
                 f"RWD controller sent nothing for more than {self._silence_limit_s:g} s",
             )
-        result = RWDPollResult(tuple(self._edges), tuple(self._malformed), self._retransmissions)
+        result = RWDPollResult(
+            tuple(self._edges),
+            tuple(self._malformed),
+            self._retransmissions,
+            tuple(self._notices),
+        )
+        self._notices.clear()
         self._retransmissions = 0
         self._edges.clear()
         self._malformed.clear()
@@ -284,6 +294,7 @@ class RWDControllerTransport:
         for led in RWDLed:
             commands.extend((led_enable(led, False), led_power(led, 0.0)))
         failures = []
+        interrupted: BaseException | None = None
         for body in commands:
             try:
                 # A dead link must not skip any off command or spend 35 seconds
@@ -291,6 +302,12 @@ class RWDControllerTransport:
                 self.command(body, timeout_s=min(0.2, self._ack_timeout_s), resends=1)
             except Exception as error:
                 failures.append(f"{body.function.name} {body.data.hex()}: {error}")
+            except BaseException as error:
+                # Ctrl+C: finish turning everything off, then let the interrupt through.
+                interrupted = interrupted or error
+                failures.append(f"{body.function.name} {body.data.hex()}: interrupted")
+        if interrupted is not None:
+            raise interrupted
         if failures:
             raise AcquisitionFault(
                 AcquisitionFaultCode.CONTROLLER_DISCONNECT,
@@ -304,7 +321,12 @@ class RWDControllerTransport:
         if link is None:
             return
         try:
-            if link.is_open:
+            if not self._rwd_frame_seen:
+                # Nothing on this port ever answered as an RWD controller (a real one
+                # sends heartbeats unprompted), so do not send it RWD commands or claim
+                # an unconfirmed RWD shutdown.
+                pass
+            elif link.is_open:
                 self.all_off()
             else:
                 raise AcquisitionFault(
@@ -413,6 +435,7 @@ class RWDControllerTransport:
                 self._malformed.append(result)
                 continue
             self._last_controller_frame_s = now
+            self._rwd_frame_seen = True
             self._dispatch(result, now)
 
     def _dispatch(self, message: RWDMessage, now: float) -> None:
@@ -437,7 +460,12 @@ class RWDControllerTransport:
                 self._retransmissions += 1
                 return
             self._recent_board_messages.append(identity)
-        if message.function is RWDFunction.INPUT_EDGE:
+        if message.message_type is RWDMessageType.ERROR:
+            self._notices.append(
+                f"the controller reported an error for {message.function_name} "
+                f"(data {message.data.hex(' ') or 'none'})"
+            )
+        elif message.function is RWDFunction.INPUT_EDGE:
             try:
                 self._edges.append(RWDReceivedEdge(now, parse_input_edge(message.data)))
             except RWDFrameError as error:
