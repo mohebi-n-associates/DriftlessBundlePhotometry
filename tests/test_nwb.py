@@ -586,3 +586,27 @@ def test_inspector_messages_at_every_level_are_known(tmp_path: Path, system: str
         )
     }
     assert found <= ACCEPTED_INSPECTOR_MESSAGES, found - ACCEPTED_INSPECTOR_MESSAGES
+
+
+def test_a_configured_wavelength_never_observed_has_an_empty_response_series(
+    tmp_path: Path,
+) -> None:
+    from test_spool import _submit_frames
+
+    from driftless_photometry.storage import SessionSpool, recover_session_spool
+
+    config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=1)
+    _submit_frames(spool, 1)  # stopped within the first excitation cycle: 405 nm only
+    spool.close(complete=False)
+
+    report = recover_session_spool(spool.path).nwb
+
+    with NWBHDF5IO(report.path, mode="r", load_namespaces=True) as io:
+        nwbfile = io.read()
+        for wavelength in (405, 470, 565):
+            response = nwbfile.acquisition[f"raw_fluorescence_{wavelength}"]
+            command = nwbfile.stimulus[f"led_{wavelength}_commanded_voltage"]
+            observed = 1 if wavelength == 405 else 0
+            assert response.data.shape == (observed, 1)
+            assert len(response.timestamps) == len(command.data) == observed
