@@ -384,6 +384,60 @@ def test_interrupted_spool_keeps_log_lines_written_after_its_last_manifest(tmp_p
         load_session_spool(spool.path)
 
 
+def test_interrupted_spool_with_lost_log_lines_still_loads_and_says_so(tmp_path) -> None:
+    # A power loss could leave a log shorter than the count in the fsynced manifest.
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=2)
+    _submit_frames(spool, 4)
+    for index in range(3):
+        spool.submit_ttl(TTLEdge(0.05 + index * 0.1, index, 1, "behavior_1", "rising", True, 0))
+    spool.close(complete=False)
+    ttl_log = spool.path / "ttl_edges.jsonl"
+    ttl_log.write_text(ttl_log.read_text(encoding="utf-8").splitlines()[0] + "\n")
+
+    loaded = load_session_spool(spool.path)
+
+    assert loaded.data.frame_ids == [1, 2, 3, 4]
+    assert len(loaded.data.ttl_edges) == 1
+    (event,) = [e for e in loaded.data.system_events if e.event == "spool_log_shortfall"]
+    assert "2 of 3 TTL edges" in event.detail
+
+
+def test_spool_syncs_its_event_logs_before_every_manifest_write(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import os
+
+    from driftless_photometry.storage import spool as spool_module
+
+    synced: list[int] = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real_fsync(fd))[1])
+    holder: dict[str, SessionSpool] = {}
+    unsynced_writes = []
+    real_write = spool_module._atomic_write_json
+
+    def atomic_write(path: Path, payload) -> None:
+        spool = holder.get("spool")
+        if path.name == "manifest.json" and spool is not None and spool._open_logs:
+            descriptors = {log.fileno() for log in spool._open_logs}
+            if not descriptors <= set(synced[-len(descriptors) :]):
+                unsynced_writes.append(path)
+        real_write(path, payload)
+
+    monkeypatch.setattr(spool_module, "_atomic_write_json", atomic_write)
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=1)
+    holder["spool"] = spool
+    for index in range(6):
+        spool.submit_ttl(TTLEdge(index * 0.1, index, 1, "behavior_1", "rising", True, 0))
+        _submit_frame(spool, index)
+    spool.close()
+
+    assert not unsynced_writes
+    assert synced
+
+
 def test_spool_queue_absorbs_a_writer_stall(tmp_path: Path, monkeypatch) -> None:
     config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
     spool = SessionSpool(config, chunk_size=4, queue_size=200, submit_timeout_s=0.5)

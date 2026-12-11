@@ -8,6 +8,20 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.12 - 2026-12-11
+
+### Fixed
+
+- **A power cut or crash during a recording can no longer make the whole recovery copy
+  unusable.** The recovery copy (spool) counts its TTL edges, events, and marks in a
+  file that is saved to disk about once a second, but the logs themselves were only
+  saved to disk when the recording stopped. After a power cut or Windows crash, a log
+  could hold fewer lines than counted, and recovery then refused the whole recording,
+  frames included. The logs are now saved to disk before every count update. A
+  recovery copy left by an earlier version in that state now loads too: every frame
+  is recovered, and a `spool_log_shortfall` event says how many edges, events, or marks
+  were lost.
+
 ## 0.4.11 - 2026-12-11
 
 ### Fixed
