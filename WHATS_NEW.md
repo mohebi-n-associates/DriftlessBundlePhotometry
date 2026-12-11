@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.40 - 2026-12-11
+
+### Fixed
+
+- **Simulator recordings now say they are simulated.** NWB files from the Custom
+  system, which runs only on the simulator so far, described a Thorlabs CS505MU
+  camera. Edited with a real experimenter and description, such a file looked like a
+  real recording. These files now name the camera "simulated camera". Their data
+  collection text begins "SIMULATED: synthetic data from the DBF software simulator",
+  and they carry the keyword `simulated`. Files from RWD hardware are unchanged.
+
 ## 0.4.39 - 2026-12-11
 
 ### Fixed
