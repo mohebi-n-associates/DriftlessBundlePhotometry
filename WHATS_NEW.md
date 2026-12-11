@@ -24,6 +24,8 @@ _No unreleased changes._
 - Recovery moves files out of an old `<root>/<session ID>/` folder only for recordings
   made by DBF 0.4.3 or earlier. An output folder that happened to share the session's
   name was wrongly left for its parent.
+- The first spool chunk of a recording no longer rewrites the manifest twice. The
+  extra synced write added in 0.4.62 slowed the first commit on slow disks.
 
 ## 0.4.62 - 2026-12-11
 
