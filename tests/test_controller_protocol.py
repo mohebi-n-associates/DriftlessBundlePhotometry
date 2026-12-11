@@ -110,3 +110,50 @@ def test_thorlabs_sdk_is_lazy_and_fails_helpfully_off_windows() -> None:
     assert status.sdk_importable is False
     with pytest.raises(ThorlabsSDKUnavailable, match="Windows"):
         require_sdk()
+
+
+def _signed(body: bytes, checksum: bytes | None = None) -> bytes:
+    if checksum is None:
+        checksum = f"{zlib.crc32(body) & 0xFFFFFFFF:08X}".encode()
+    return b"DBP1|" + body + b"|" + checksum + b"\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (b'{"payload":{},"sequence":1,"type":"READY","version":true}', "version: True"),
+        (b'{"payload":{},"sequence":1,"type":"READY","version":1.0}', "version: 1.0"),
+        (b'{"payload":{"v":NaN},"sequence":1,"type":"EXPOSURE","version":1}', "UTF-8 JSON"),
+        (
+            b'{"payload":{"v":Infinity},"sequence":1,"type":"EXPOSURE","version":1}',
+            "UTF-8 JSON",
+        ),
+        (b'{"sequence":1,"payload":{},"type":"READY","version":1}', "not canonical"),
+        (b'{"payload": {}, "sequence": 1, "type": "READY", "version": 1}', "not canonical"),
+        (
+            b'{"payload":{"a":1,"a":2},"sequence":1,"type":"EXPOSURE","version":1}',
+            "not canonical",
+        ),
+    ],
+)
+def test_decoder_accepts_only_the_canonical_spelling(body: bytes, reason: str) -> None:
+    with pytest.raises(ProtocolError, match=reason):
+        decode_message(_signed(body))
+
+
+@pytest.mark.parametrize("checksum", [b"0x1234AB", b"1234_ABC", b" 1234ABC", b"1234abcd", b"123"])
+def test_checksum_must_be_eight_upper_case_hex_digits(checksum: bytes) -> None:
+    body = b'{"payload":{},"sequence":1,"type":"READY","version":1}'
+    with pytest.raises(ProtocolError, match="eight hexadecimal digits"):
+        decode_message(_signed(body, checksum))
+
+
+def test_a_payload_with_nan_cannot_be_encoded() -> None:
+    message = ControllerMessage(MessageType.EXPOSURE, 1, {"voltage_v": float("nan")})
+    with pytest.raises(ProtocolError, match="cannot be encoded"):
+        encode_message(message)
+
+
+def test_non_ascii_text_round_trips_in_its_canonical_form() -> None:
+    message = ControllerMessage(MessageType.ERROR, 3, {"detail": "LED 470 nm \u2013 off"})
+    assert decode_message(encode_message(message)) == message

@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.69 - 2026-12-11
+
+### Fixed
+
+- The Custom controller protocol decoder now accepts only the canonical spelling of a
+  message: sorted keys, no spaces, no duplicate keys, and no `NaN` or `Infinity`. The
+  checksum must be exactly eight upper-case hexadecimal digits and `version` must be
+  the integer 1. Before, `"version": true`, a `0x`-prefixed checksum, and reordered
+  or duplicated keys were accepted. The rules are now written down in
+  `docs/controller-protocol.md`.
+
 ## 0.4.68 - 2026-12-11
 
 ### Fixed

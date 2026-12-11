@@ -9,6 +9,13 @@ UTF-8 encoded, versioned, sequenced, and protected by an eight-digit hexadecimal
 CRC32. The streaming decoder accepts serial fragmentation, bounds its input buffer,
 and rejects malformed, corrupt, unknown-version, and unknown-type messages.
 
+Canonical means one spelling per message, and the decoder refuses any other: keys
+sorted, no whitespace, no duplicate keys, UTF-8 characters unescaped, and no `NaN`
+or `Infinity`. It matches Python's
+`json.dumps(document, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`.
+The CRC32 is exactly eight upper-case hexadecimal digits. `version` must be the
+integer `1` (not `true` or `1.0`).
+
 Required lifecycle, as reported by the controller:
 
 ```text
@@ -43,7 +50,7 @@ What the host implements (tested against fake serial ports, not firmware):
 - a best-effort `STOP` before closing.
 
 Not yet specified or enforced: per-stream sequence numbering for `EXPOSURE` and `TTL`,
-payload schemas for each message type, and the meaning of canonical JSON on receipt.
+and payload schemas for each message type. Both belong with the firmware design.
 No firmware implements this protocol yet, and the Custom system records only from
 the simulator. Firmware, integration with the matched camera stream, DAC selection,
 electrical levels, trigger pulse widths, watchdog latency, and clock accuracy still
