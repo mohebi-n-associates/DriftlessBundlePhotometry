@@ -1127,6 +1127,8 @@ class _RWDSession:
     def _poll_controller(self) -> None:
         result = self._transport.poll()
         self._retransmissions += result.retransmissions
+        for notice in getattr(result, "notices", ()):
+            self._event("rwd_controller_notice", notice, at_s=self._session_now_s())
         for malformed in result.malformed:
             at_s = self._session_now_s()
             self._invalid.append(

@@ -243,3 +243,16 @@ def test_cli_decodes_capture_to_json_and_csv(tmp_path: Path, capsys) -> None:
     assert output.exists()
     with pytest.raises(SystemExit):
         main(["--rwd-usb-csv", str(output)])
+
+
+def test_a_damaged_capture_raises_the_capture_error(tmp_path: Path) -> None:
+    from driftless_photometry.hardware.rwd_usb_capture import RWDUSBCaptureError
+
+    path = _write_pcapng(tmp_path / "capture.pcapng", [])
+    data = bytearray(path.read_bytes())
+    # A packet block too short for its header (raised struct.error before 0.4.60).
+    data += struct.pack("<II", 6, 16) + bytes(4) + struct.pack("<I", 16)
+    path.write_bytes(bytes(data))
+
+    with pytest.raises(RWDUSBCaptureError, match="damaged"):
+        list(read_usbpcap_packets(path))

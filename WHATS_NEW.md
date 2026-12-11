@@ -8,6 +8,23 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.60 - 2026-12-11
+
+### Fixed
+
+- **RWD: Ctrl+C while switching the LEDs off no longer leaves some on.** Pressing Ctrl+C
+  in a command-line run while DBF was sending the unit's off commands skipped the
+  remaining ones, so some LEDs stayed enabled at their last power. Every off command is
+  now still sent, and then the interrupt takes effect.
+- **RWD: nothing is sent to a USB device that is not an RWD controller.** If the chosen
+  port belonged to another device, DBF still sent it the RWD off commands, about four
+  seconds of them, and then warned "RWD shutdown unconfirmed". It now sends nothing
+  once the device never answers like an RWD controller.
+- **RWD: error reports from the controller are logged.** Error messages from the unit
+  were ignored; they now appear as `rwd_controller_notice` events in the session log.
+- **USB capture decoding: a damaged capture file gives a clear error** instead of a
+  Python parsing error.
+
 ## 0.4.59 - 2026-12-11
 
 ### Fixed
