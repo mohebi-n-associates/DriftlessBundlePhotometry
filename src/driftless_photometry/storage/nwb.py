@@ -30,7 +30,7 @@ from ndx_ophys_devices import (
     Photodetector,
     PhotodetectorModel,
 )
-from nwbinspector import Importance, inspect_nwbfile
+from nwbinspector import Importance, InspectorMessage, inspect_nwbfile
 from pynwb import NWBHDF5IO, NWBFile, TimeSeries, validate
 from pynwb.base import Images
 from pynwb.epoch import TimeIntervals
@@ -1573,6 +1573,23 @@ def _require_distinct_paths(paths: list[tuple[Path, Path]]) -> None:
             raise ValueError(f"two ROIs would write the same NWB file: {first} and {path}")
 
 
+RAW_FRAMES_NAME = "camera_frames"
+
+
+def _expected_inspector_message(message: InspectorMessage) -> bool:
+    """Whether a critical Inspector message is a known property of DBF's raw frames.
+
+    ``camera_frames`` is ``[time, y, x]``; a short recording has fewer frames than the
+    image has rows, which the orientation check reads as a transposed array. Only that
+    object is excused: an orientation message anywhere else still refuses the file.
+    """
+
+    return (
+        message.check_function_name == "check_data_orientation"
+        and message.object_name == RAW_FRAMES_NAME
+    )
+
+
 def _write_roi_partial_nwb(
     config: SessionConfig,
     data: AcquisitionData,
@@ -1669,12 +1686,11 @@ def _validate_roi_nwb(
             # frames read together); that check, meant for placeholder start times,
             # made such a recording impossible to save or recover.
             ignore=[
-                "check_data_orientation",
                 "check_subject_age",
                 "check_time_intervals_start_time_not_constant",
             ],
         )
-        if message is not None
+        if message is not None and not _expected_inspector_message(message)
     )
     if inspector_messages:
         raise RuntimeError("NWB Inspector found critical issues: " + "; ".join(inspector_messages))
