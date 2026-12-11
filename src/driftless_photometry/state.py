@@ -48,8 +48,8 @@ class AcquisitionStateMachine:
         return self._state
 
     def transition(self, target: AcquisitionState) -> None:
-        if target == self._state:
-            return
+        # A transition to the current state is refused too: silently accepting it hid
+        # double starts (RECORDING -> RECORDING) that the contract says must raise.
         if target not in _ALLOWED[self._state]:
             raise RuntimeError(f"invalid acquisition transition: {self._state} -> {target}")
         self._state = target

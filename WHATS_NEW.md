@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.54 - 2026-12-11
+
+### Fixed
+
+- **Development: stricter internal checks.**
+  - The recording state machine now refuses a transition to the state it is already
+    in, such as starting a recording twice, as the project's rules require; before, it
+    let it pass silently.
+  - The camera-crop helper no longer leaves out the outermost pixels of a fiber
+    circle. It is not yet used by recordings.
+
 ## 0.4.53 - 2026-12-11
 
 ### Fixed
