@@ -307,7 +307,7 @@ def test_ttl_clock_places_dark_edges_at_the_end_of_a_recording() -> None:
     assert [edge.session_s for edge in released] == pytest.approx([4.0], abs=0.005)
 
 
-def test_ttl_clock_unwraps_board_ticks_and_rejects_backwards_ticks() -> None:
+def test_ttl_clock_unwraps_board_ticks_and_places_late_edges_by_their_tick() -> None:
     clock = RWDTTLClock(exposure_s=0.01)
     clock.add_edge(_edge((1 << 32) - 2), 1.0)
     clock.add_edge(_edge(3), 1.005)
@@ -315,8 +315,27 @@ def test_ttl_clock_unwraps_board_ticks_and_rejects_backwards_ticks() -> None:
     released = clock.release(2.0, final=True)
     assert released[1].tick_us - released[0].tick_us == 5_000
 
-    with pytest.raises(ValueError, match="out-of-order"):
-        clock.add_edge(_edge(1), 2.0)
+    # An edge older than one already received no longer stops the recording.
+    assert clock.add_edge(_edge(1, edge="falling"), 2.0) is True
+    assert clock.late_edges == 1
+    (late,) = clock.release(2.1)
+    assert late.tick_us == ((1 << 32) + 1) * 1000
+
+
+def test_ttl_clock_drops_exact_repeats_and_orders_out_of_order_edges() -> None:
+    clock = RWDTTLClock(exposure_s=0.01, settle_edges=3)
+    clock.observe_frame(10.012, 0.0)
+    assert clock.add_edge(_edge(100), 10.1)
+    assert clock.add_edge(_edge(200, edge="falling"), 10.2)
+    # The board's late retransmission of the first edge, and a corrupted-then-resent
+    # edge that arrives after a later one.
+    assert clock.add_edge(_edge(100), 11.5) is False
+    assert clock.add_edge(_edge(150, line=2), 11.6) is True
+
+    released = clock.release(11.7)
+
+    assert [edge.tick_us for edge in released] == [100_000, 150_000, 200_000]
+    assert (clock.duplicate_edges, clock.late_edges) == (1, 1)
 
 
 def test_brightness_check_flags_a_run_that_starts_swapped(tmp_path: Path) -> None:

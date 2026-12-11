@@ -450,7 +450,12 @@ FTDI virtual COM port, 115200 baud, 8 data bits, no parity, 1 stop bit.
   all of its own frames from one shared sequence counter (bench).
 - **Board retransmissions:** the board resends a reply it has not had acknowledged,
   with the same sequence number, twice more about a second apart (bench). DBF
-  recognizes a repeated sequence, acknowledges it again, and ignores it.
+  recognizes a repeated sequence, acknowledges it again, and ignores it. The
+  transport remembers the last 64 board messages, so the TTL clock also drops any
+  edge that repeats a recent one exactly (input, polarity, and board tick), and places
+  an edge that arrives after a later one (its first copy was corrupted) by its own
+  tick with an `rwd_ttl_edge_out_of_order` event. Before 0.4.23 such an edge stopped
+  the recording with "TTL ticks went backwards".
 
 ## Functions
 

@@ -552,6 +552,12 @@ class _RWDSession:
                     f"{self._retransmissions} repeated controller message(s) were acknowledged "
                     "and ignored",
                 )
+            if self._ttl.duplicate_edges:
+                self._event(
+                    "rwd_ttl_edges_repeated",
+                    f"{self._ttl.duplicate_edges} TTL edge(s) repeated an edge already "
+                    "received (same input, polarity and board tick) and were recorded once",
+                )
             if self._edges or self._events or self._invalid:
                 yield self._packet(None)
         finally:
@@ -1098,13 +1104,23 @@ class _RWDSession:
             )
             self._event("rwd_malformed_controller_frame", malformed.reason, at_s=at_s)
         for received in result.edges:
+            late_before = self._ttl.late_edges
             try:
-                self._ttl.add_edge(received.edge, received.host_s)
+                added = self._ttl.add_edge(received.edge, received.host_s)
             except ValueError as error:
                 raise AcquisitionFault(
                     AcquisitionFaultCode.MALFORMED_CONTROLLER_STREAM,
-                    f"RWD controller TTL ticks went backwards: {error}",
+                    f"RWD controller TTL tick out of range: {error}",
                 ) from error
+            if not added:
+                continue  # an exact repeat; counted in the end-of-session summary
+            if self._ttl.late_edges != late_before:
+                self._event(
+                    "rwd_ttl_edge_out_of_order",
+                    f"input {received.edge.line} {received.edge.edge} edge at board tick "
+                    f"{received.edge.tick_ms} ms arrived after a later edge; it keeps its "
+                    "own tick",
+                )
             recording = self._config.recording
             if (
                 self._recording_stop
