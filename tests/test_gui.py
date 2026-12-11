@@ -200,7 +200,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.14"
+    assert __version__ == "0.4.15"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -2447,6 +2447,24 @@ def test_gui_stop_arms_the_watchdog_once_and_saving_disarms_it(qtbot, tmp_path: 
     window._on_state("draining")
     assert not window._stop_watchdog.armed and not dump.exists()
     assert not window._stop_overdue_timer.isActive()
+
+
+def test_gui_overdue_rwd_stop_says_to_use_the_power_switch(qtbot, tmp_path: Path) -> None:
+    window, _worker, spool = _stopping_window(qtbot, tmp_path)
+    window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
+    window._active_config = None
+    window.stop_recording()
+
+    window._on_stop_overdue()
+
+    message = window.live_status.text()
+    assert "switch the RWD unit off at its power switch before ending DBF" in message
+    box = window._stop_overdue_box
+    assert box.isVisible() and "power switch" in box.text()
+    assert str(spool) in box.informativeText()
+    window._thread = None
+    window._on_thread_finished()
+    assert not box.isVisible()
 
 
 def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
