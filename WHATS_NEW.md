@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.36 - 2026-12-11
+
+### Fixed
+
+- **TTL output steps are no longer changed silently.** In an output program's extra
+  steps, a pulse width of 10.9 ms was programmed as 10 ms and 2.9 cycles as 2, so the
+  stimulation differed from what was typed, without a warning. Typing `inf` made the
+  dialog stop responding to **OK** with no message. Widths and cycles must now be whole
+  numbers, every value must be a real number, and the dialog says which step and
+  column to correct.
+
 ## 0.4.35 - 2026-12-11
 
 ### Fixed

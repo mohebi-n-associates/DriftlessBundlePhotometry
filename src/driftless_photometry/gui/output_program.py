@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 from pydantic import ValidationError
@@ -222,20 +223,26 @@ class OutputProgramDialog(QDialog):
         steps = []
         for row in range(self.steps_table.rowCount()):
             cells = [self.steps_table.item(row, column) for column in range(len(_STEP_COLUMNS))]
-            texts = [cell.text() if cell is not None else "" for cell in cells]
+            texts = [cell.text().strip() if cell is not None else "" for cell in cells]
+            step = row + 2
+            frequency = _finite(texts[0], step, "frequency")
+            width = _whole(texts[1], step, "pulse width (ms)")
+            train = _finite(texts[2], step, "train")
+            gap = _finite(texts[3], step, "gap")
+            cycles = _whole(texts[4], step, "cycles")
             try:
-                frequency, width, train, gap, cycles = (float(text) for text in texts)
-            except ValueError as error:
-                raise ValueError(f"step {row + 2} needs a number in every column") from error
-            steps.append(
-                RWDTTLOutputStepConfig(
-                    frequency_hz=frequency,
-                    pulse_width_ms=int(width),
-                    train_s=train,
-                    gap_s=gap,
-                    cycles=int(cycles),
+                steps.append(
+                    RWDTTLOutputStepConfig(
+                        frequency_hz=frequency,
+                        pulse_width_ms=width,
+                        train_s=train,
+                        gap_s=gap,
+                        cycles=cycles,
+                    )
                 )
-            )
+            except ValidationError as error:
+                problems = "; ".join(item["msg"] for item in error.errors())
+                raise ValueError(f"step {step}: {problems}") from error
         return tuple(steps)
 
     def output(self) -> RWDTTLOutputConfig:
@@ -276,7 +283,26 @@ class OutputProgramDialog(QDialog):
     def _accept(self) -> None:
         try:
             self.result_output = self.output()
-        except ValueError as error:
+        except (ValueError, OverflowError) as error:
             self.error_label.setText(str(error))
             return
         self.accept()
+
+
+def _finite(text: str, step: int, column: str) -> float:
+    try:
+        value = float(text)
+    except ValueError as error:
+        raise ValueError(f"step {step} needs a number for its {column}") from error
+    if not math.isfinite(value):
+        raise ValueError(f"step {step} needs a finite number for its {column}")
+    return value
+
+
+def _whole(text: str, step: int, column: str) -> int:
+    """A whole number, refused rather than truncated (10.9 ms was programmed as 10)."""
+
+    value = _finite(text, step, column)
+    if value != int(value):
+        raise ValueError(f"step {step} needs a whole number for its {column}, not {text}")
+    return int(value)

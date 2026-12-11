@@ -237,7 +237,7 @@ def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path
     assert window.backend_badge.text() == "Simulator"
     assert window.backend_badge.property("hardware") is False
     assert window.version_badge.text() == f"v{__version__}"
-    assert __version__ == "0.4.35"
+    assert __version__ == "0.4.36"
     assert not window.windowIcon().isNull()
     assert not window._logo_pixmap.isNull()
     assert window.start_button.objectName() == "record"
@@ -349,6 +349,38 @@ def test_gui_edits_tests_and_fires_ttl_output_programs(qtbot, tmp_path: Path, mo
 
     window.source_combo.setCurrentIndex(window.source_combo.findData("custom"))
     assert window.output_fire_buttons == {}
+
+
+@pytest.mark.parametrize(
+    "column, text, message",
+    [
+        (1, "10.9", "whole number for its pulse width"),  # was programmed as 10 ms
+        (4, "2.9", "whole number for its cycles"),  # was 2 cycles
+        (1, "inf", "finite number"),  # raised OverflowError out of the dialog
+        (0, "abc", "needs a number for its frequency"),
+    ],
+)
+def test_output_program_steps_refuse_values_they_would_change(
+    qtbot, column: int, text: str, message: str
+) -> None:
+    from driftless_photometry.config import RWDTTLOutputConfig
+    from driftless_photometry.gui.output_program import OutputProgramDialog
+
+    dialog = OutputProgramDialog(
+        RWDTTLOutputConfig(port=1, frequency_hz=10.0, pulse_width_ms=10),
+        fibers=[("fiber_01", "Fiber 1")],
+        wavelengths=[Wavelength.GREEN_470],
+    )
+    qtbot.addWidget(dialog)
+    dialog.trigger_combo.setCurrentIndex(dialog.trigger_combo.findData("manual"))
+    dialog.train_spin.setValue(2.0)
+    dialog._add_step(None)
+    dialog.steps_table.item(0, column).setText(text)
+
+    dialog._accept()
+
+    assert dialog.result_output is None
+    assert message in dialog.error_label.text()
 
 
 def test_gui_places_camera2_circles_separately(qtbot, tmp_path: Path) -> None:
