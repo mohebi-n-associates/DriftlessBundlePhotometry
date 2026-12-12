@@ -31,7 +31,13 @@ def test_an_overdue_stop_dumps_every_thread_including_a_blocked_one(tmp_path: Pa
     try:
         dog = watchdog(tmp_path)
         path = dog.arm("recording", 0.2)
-        time.sleep(0.8)  # faulthandler fires from its own native thread
+        # faulthandler fires from its own native thread; wait for its dump rather than
+        # for a fixed time, which a loaded CI runner can outlast.
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            if "stuck_in_camera_shutdown" in path.read_text(encoding="utf-8", errors="replace"):
+                break
+            time.sleep(0.05)
         kept = dog.disarm(keep=True)
     finally:
         release.set()

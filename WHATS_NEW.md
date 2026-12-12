@@ -8,6 +8,13 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.80 - 2026-12-11
+
+### Changed
+
+- Tests no longer depend on fixed sleeps for Qt layout or for the stop watchdog's dump.
+  They wait for the condition they check, so a loaded CI runner cannot fail them.
+
 ## 0.4.79 - 2026-12-11
 
 ### Fixed
