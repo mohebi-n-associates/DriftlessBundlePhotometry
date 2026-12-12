@@ -88,6 +88,18 @@ def test_release_builds_and_publishes_only_after_ci_passes_on_the_tag() -> None:
     assert jobs["windows-installer"]["needs"] == "ci"
 
 
+def test_ci_runs_once_per_change_and_release_assets_are_never_replaced() -> None:
+    import yaml
+
+    workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    assert ci[True]["push"] == {"branches": ["main"]}
+    assert "pull_request" in ci[True]
+    release = (workflows / "release.yml").read_text(encoding="utf-8")
+    upload = next(line for line in release.splitlines() if "gh release upload" in line)
+    assert "--clobber" not in upload
+
+
 def test_the_nwb_stack_is_pinned_within_the_declared_ranges_and_used_everywhere() -> None:
     import tomllib
 

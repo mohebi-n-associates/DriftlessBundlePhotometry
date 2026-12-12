@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.78 - 2026-12-11
+
+### Changed
+
+- CI runs once per change: on pull requests and on pushes to `main`, not also on every
+  push to any branch.
+- Publishing a release no longer silently replaces GitHub release assets that already
+  exist (PyPI files can never be replaced either). Rebuilding a release needs a new
+  version.
+
 ## 0.4.77 - 2026-12-11
 
 ### Changed

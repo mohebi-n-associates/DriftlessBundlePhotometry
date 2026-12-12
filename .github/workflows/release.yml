@@ -203,4 +203,6 @@ jobs:
       - name: Upload assets to the matching GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$RELEASE_TAG" release-assets/* --clobber
+        # No --clobber: PyPI files can never be replaced, so the GitHub copies must not be
+        # silently replaced either. Rebuilding a release means a new version.
+        run: gh release upload "$RELEASE_TAG" release-assets/*
