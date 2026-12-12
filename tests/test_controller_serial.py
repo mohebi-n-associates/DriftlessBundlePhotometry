@@ -1,5 +1,6 @@
 from collections.abc import Callable
 
+from driftless_photometry.faults import AcquisitionFault, AcquisitionFaultCode
 from driftless_photometry.hardware import (
     ControllerMessage,
     MessageType,
@@ -105,7 +106,7 @@ def test_a_failed_hello_releases_the_port() -> None:
     fake = ShortWrites()
     transport = SerialControllerTransport("COM7", serial_factory=_factory(fake))
 
-    with pytest.raises(OSError, match="short controller serial write"):
+    with pytest.raises(AcquisitionFault, match="short controller serial write"):
         transport.open()
 
     assert not fake.is_open and not transport.is_open  # held the COM port before 0.4.39
@@ -170,3 +171,61 @@ def test_service_sends_heartbeats_and_faults_a_silent_controller() -> None:
     clock.now = 3.0  # nothing received for 2.4 s, past the 2 s watchdog
     with pytest.raises(AcquisitionFault, match="sent nothing"):
         transport.service()
+
+
+class _BrokenWrites(_FakeSerial):
+    def __init__(self) -> None:
+        super().__init__()
+        self.broken = False
+
+    def write(self, data: bytes) -> int:
+        if self.broken:
+            raise OSError("device unplugged")
+        return super().write(data)
+
+
+def test_a_stop_that_cannot_be_sent_is_reported_after_the_port_is_released() -> None:
+    import pytest
+
+    fake = _BrokenWrites()
+    transport = SerialControllerTransport("COM7", serial_factory=_factory(fake))
+    transport.open()
+    fake.broken = True
+
+    with pytest.raises(AcquisitionFault, match="STOP could not be sent") as raised:
+        transport.close()
+
+    assert raised.value.code is AcquisitionFaultCode.CONTROLLER_DISCONNECT
+    assert not fake.is_open and not transport.is_open
+
+
+def test_an_unsent_stop_is_noted_on_the_error_that_closed_the_transport() -> None:
+    import pytest
+
+    fake = _BrokenWrites()
+    with (
+        pytest.raises(ValueError, match="application failure") as raised,
+        SerialControllerTransport("COM7", serial_factory=_factory(fake)),
+    ):
+        fake.broken = True
+        raise ValueError("application failure")
+
+    assert any("STOP could not be sent" in note for note in raised.value.__notes__)
+    assert not fake.is_open
+
+
+def test_serial_read_errors_are_controller_disconnect_faults() -> None:
+    import pytest
+
+    class BrokenReads(_FakeSerial):
+        @property
+        def in_waiting(self) -> int:
+            raise OSError("device unplugged")
+
+    fake = BrokenReads()
+    transport = SerialControllerTransport("COM7", serial_factory=_factory(fake))
+    transport.open()
+
+    with pytest.raises(AcquisitionFault, match="could not read") as raised:
+        transport.read_available()
+    assert raised.value.code is AcquisitionFaultCode.CONTROLLER_DISCONNECT
