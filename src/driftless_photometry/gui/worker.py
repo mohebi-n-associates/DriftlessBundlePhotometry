@@ -142,6 +142,59 @@ class AcquisitionWorker(QObject):
         self.state_changed.emit(state.value)
 
 
+class _WorkerOwnedSource:
+    """A rig built on the worker's own thread, with requests that may arrive first.
+
+    The recording worker always built its rig in ``_work``; preview and live view built
+    theirs on the GUI thread (audit G-L4). The rig now belongs to the thread that drives
+    it. LED-power and gain requests made before it exists are kept and applied once it
+    does; a stop requested before it exists stops it as soon as it is built.
+    """
+
+    def __init__(self, config: SessionConfig, rig_factory: RigFactory) -> None:
+        self._config = config
+        self._factory = rig_factory
+        self._lock = threading.Lock()
+        self._source: RigSource | None = None
+        self._pending: list[tuple[str, tuple[object, ...]]] = []
+        self._stopped = False
+
+    def build(self) -> RigSource:
+        """Build the rig; call from the worker thread."""
+
+        source = self._factory(self._config)
+        with self._lock:
+            self._source = source
+            pending, self._pending = self._pending, []
+            stopped = self._stopped
+        for name, args in pending:
+            self._call(source, name, args)
+        if stopped:
+            source.stop()
+        return source
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+            source = self._source
+        if source is not None:
+            source.stop()
+
+    def request(self, name: str, *args: object) -> None:
+        with self._lock:
+            source = self._source
+            if source is None:
+                self._pending.append((name, args))
+                return
+        self._call(source, name, args)
+
+    @staticmethod
+    def _call(source: RigSource, name: str, args: tuple[object, ...]) -> None:
+        method = getattr(source, name, None)
+        if method is not None:
+            method(*args)
+
+
 class PreviewWorker(QObject):
     """Run the non-recording acquisition preflight off the GUI thread."""
 
@@ -162,7 +215,7 @@ class PreviewWorker(QObject):
         self.duration_s = preview_duration_s(config) if duration_s is None else duration_s
         self._allow_power_changes = allow_power_changes
         self.display_mailbox = DisplayMailbox(config)
-        self._source = rig_factory(config)
+        self._source = _WorkerOwnedSource(config, rig_factory)
         self._stop_requested = threading.Event()
 
     @Slot()
@@ -176,7 +229,7 @@ class PreviewWorker(QObject):
         try:
             result = run_preview(
                 self._config,
-                self._source,
+                self._source.build(),
                 duration_s=self.duration_s,
                 on_progress=self._emit_progress,
                 allow_power_changes=self._allow_power_changes,
@@ -198,9 +251,7 @@ class PreviewWorker(QObject):
         self._source.stop()
 
     def request_led_power(self, wavelength, percent: float) -> None:
-        request = getattr(self._source, "request_led_power", None)
-        if request is not None:
-            request(wavelength, percent)
+        self._source.request("request_led_power", wavelength, percent)
 
 
 class LiveViewWorker(QObject):
@@ -220,7 +271,7 @@ class LiveViewWorker(QObject):
         self._config = config
         self._duration_s = duration_s
         self.display_mailbox = DisplayMailbox(config)
-        self._source = rig_factory(config)
+        self._source = _WorkerOwnedSource(config, rig_factory)
         self._stop_requested = threading.Event()
 
     @Slot()
@@ -235,7 +286,7 @@ class LiveViewWorker(QObject):
             limit = {} if self._duration_s is None else {"duration_s": self._duration_s}
             count = run_live_view(
                 self._config,
-                self._source,
+                self._source.build(),
                 on_frame=self._emit_frame,
                 stop_requested=self._stop_requested,
                 **limit,
@@ -256,16 +307,12 @@ class LiveViewWorker(QObject):
         self._source.stop()
 
     def request_led_power(self, wavelength, percent: float) -> None:
-        request = getattr(self._source, "request_led_power", None)
-        if request is not None:
-            request(wavelength, percent)
+        self._source.request("request_led_power", wavelength, percent)
 
     def request_gain(self, gain_db: float, camera: int | None = None) -> None:
         """Change a camera's gain (or both) while streaming, if the source supports it."""
 
-        request = getattr(self._source, "request_gain", None)
-        if request is not None:
-            request(gain_db, camera)
+        self._source.request("request_gain", gain_db, camera)
 
 
 class DeviceCheckWorker(QObject):

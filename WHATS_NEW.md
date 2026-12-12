@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.82 - 2026-12-11
+
+### Fixed
+
+- Preview and live view now build their rig (the RWD controller and cameras, or the
+  simulator) on their own worker thread, as recordings already did, rather than on the
+  GUI thread. LED-power and gain changes made in the moment before the rig exists are
+  applied once it does, and a Stop pressed that early still stops it.
+
 ## 0.4.81 - 2026-12-11
 
 ### Changed

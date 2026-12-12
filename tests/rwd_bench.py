@@ -94,7 +94,7 @@ class Bench:
         assert not any(state.output_enabled.values())
         assert not state.light_on
 
-    def session_s(self, clock_s: float, run: int = 0) -> float:
+    def session_s(self, clock_s: float) -> float:
         """Session time of a clock instant, given session zero at run 0's first trigger."""
 
         return clock_s - (self.board.runs[0].start_s + START_DELAY_S)
