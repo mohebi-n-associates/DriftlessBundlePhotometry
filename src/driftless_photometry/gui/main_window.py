@@ -4393,9 +4393,10 @@ class MainWindow(QMainWindow):
             )
         if spool is not None:
             parts.append(
-                f"Every frame saved so far is in {spool}. If DBF stays stuck, close it "
-                "(End task in Task Manager if needed), restart it and use Recover an "
-                "interrupted recording."
+                f"The recording's committed frames are in {spool}; if the disk is what is "
+                "stuck, the last few seconds may not have reached it. If DBF stays stuck, "
+                "close it (End task in Task Manager if needed), restart it and use Recover "
+                "an interrupted recording."
             )
         if dump is not None:
             parts.append(f"A diagnostic thread dump was saved to {dump}.")

@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.79 - 2026-12-11
+
+### Fixed
+
+- The "Stop overdue" warning no longer promises that every frame is already saved. It
+  says the committed frames are in the recovery spool, and that the last few seconds
+  may be missing if the disk is what is stuck.
+
 ## 0.4.78 - 2026-12-11
 
 ### Changed

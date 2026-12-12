@@ -2552,6 +2552,8 @@ def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
     window._on_stop_overdue()
     message = window.live_status.text()
     assert str(spool) in message and "Recover an interrupted recording" in message
+    # The writer itself may be what is stuck, so DBF must not promise every frame.
+    assert "committed frames" in message and "Every frame" not in message
     dump = window._stop_watchdog.path
     assert dump is not None and dump.exists() and str(dump) in message
     errors = (dump.parent / "dbf-errors.log").read_text(encoding="utf-8")
