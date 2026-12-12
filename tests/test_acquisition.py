@@ -87,7 +87,9 @@ def test_headless_engine_finalizes_valid_session_and_removes_spool(tmp_path: Pat
     states = []
     progress = []
     finalization = []
-    engine = AcquisitionEngine(spool_chunk_size=2, spool_queue_size=4)
+    # Small chunks exercise several commits; the queue is not under test, and a
+    # four-frame queue timed out on a slow Windows CI disk (recordings get ~30 s).
+    engine = AcquisitionEngine(spool_chunk_size=2, spool_queue_size=64)
     result = engine.run(
         config,
         SimulatedRig(config, seed=9),

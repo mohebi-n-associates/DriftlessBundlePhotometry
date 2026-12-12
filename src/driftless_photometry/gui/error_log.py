@@ -1,0 +1,36 @@
+"""The operator-visible error log, ``logs/dbf-errors.log`` in the settings folder."""
+
+from __future__ import annotations
+
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+
+from driftless_photometry.settings import settings_root
+
+ERROR_LOG_NAME = "dbf-errors.log"
+ERROR_LOG_MAX_BYTES = 5_000_000
+"""Past this size the log moves to ``dbf-errors.log.1`` (replacing an older one)."""
+
+
+def error_log_path() -> Path:
+    return settings_root() / "logs" / ERROR_LOG_NAME
+
+
+def log_failure(title: str, traceback_text: str) -> Path | None:
+    """Append one failure with its full traceback; return the log, or None if unwritable.
+
+    Never raises: a failure to log must not hide the failure being logged.
+    """
+
+    path = error_log_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists() and path.stat().st_size > ERROR_LOG_MAX_BYTES:
+            os.replace(path, path.with_name(ERROR_LOG_NAME + ".1"))
+        stamp = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
+        with path.open("a", encoding="utf-8") as log:
+            log.write(f"=== {stamp} {title}\n{traceback_text.rstrip()}\n\n")
+    except OSError:
+        return None
+    return path

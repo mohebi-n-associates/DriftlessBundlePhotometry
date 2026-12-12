@@ -2752,3 +2752,32 @@ def test_a_worker_that_cannot_be_built_leaves_no_operation_behind(
     assert window._thread is None
     assert len(window.findChildren(QThread)) == threads
     assert window.preview_button.isEnabled()
+
+
+def test_a_failed_recovery_is_logged_in_full(qtbot, tmp_path: Path) -> None:
+    from driftless_photometry.gui.error_log import error_log_path
+    from driftless_photometry.gui.recovery import RecoveryDialog
+
+    dialog = RecoveryDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    detail = "Traceback (most recent call last):\n  File x, line 1\nSpoolError: damaged chunk\n"
+
+    dialog._failed(detail)
+
+    assert "SpoolError: damaged chunk" in dialog.status.text()
+    assert str(error_log_path()) in dialog.status.text()
+    logged = error_log_path().read_text(encoding="utf-8")
+    assert "Spool recovery failed" in logged and "File x, line 1" in logged
+
+
+def test_the_error_log_is_rotated_when_it_grows_large(monkeypatch) -> None:
+    from driftless_photometry.gui import error_log
+
+    monkeypatch.setattr(error_log, "ERROR_LOG_MAX_BYTES", 100)
+    for index in range(5):
+        error_log.log_failure(f"failure {index}", "x" * 60)
+
+    path = error_log.error_log_path()
+    older = path.with_name(error_log.ERROR_LOG_NAME + ".1")
+    assert older.exists() and path.exists()
+    assert path.stat().st_size < 300

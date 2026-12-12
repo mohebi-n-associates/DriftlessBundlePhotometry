@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.75 - 2026-12-11
+
+### Fixed
+
+- A failed spool recovery in the **Recover an interrupted recording…** dialog is now
+  written in full to `logs/dbf-errors.log`, and the dialog says where to find it.
+  Before, only the last line of the error was shown, and nothing was logged.
+- `logs/dbf-errors.log` moves to `dbf-errors.log.1` once it passes 5 MB, so it can no
+  longer grow without limit.
+
 ## 0.4.74 - 2026-12-11
 
 ### Fixed

@@ -27,6 +27,7 @@ from driftless_photometry.storage.recovery import (
     session_spool_candidates,
 )
 
+from .error_log import log_failure
 from .worker import BoardTaskWorker
 
 
@@ -161,7 +162,12 @@ class RecoveryDialog(QDialog):
         )
 
     def _failed(self, detail: str) -> None:
-        self.status.setText("Recovery failed; source spool retained.\n" + detail.splitlines()[-1])
+        logged = log_failure("Spool recovery failed", detail)
+        self.status.setText(
+            "Recovery failed; source spool retained.\n"
+            + (detail.strip().splitlines() or ["(no detail)"])[-1]
+            + (f"\nThe full error is in {logged}." if logged is not None else "")
+        )
         self.status.setToolTip(detail)
 
     def _finished(self) -> None:
