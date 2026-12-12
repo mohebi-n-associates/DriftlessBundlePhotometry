@@ -1688,7 +1688,10 @@ def test_gui_rows_menu_shows_only_checked_roi_traces(qtbot, tmp_path: Path) -> N
     assert not any(plot.isVisible() for plot in window.trace_plots.values())
     assert window.trace_rows_button.text() == "None"
     window.trace_row_actions[3].setChecked(True)  # ROI 4 alone fills the trace area
-    qtbot.wait(50)
+    qtbot.waitUntil(
+        lambda: window.trace_plots[3].height() >= window.trace_scroll.viewport().height() - 30,
+        timeout=WAIT_MS,
+    )
     assert [plot.isVisible() for plot in window.trace_plots.values()] == [
         False,
         False,
@@ -1705,7 +1708,10 @@ def test_gui_rows_menu_shows_only_checked_roi_traces(qtbot, tmp_path: Path) -> N
     assert window.trace_rows_button.text() == "ROI 4"
 
     window.trace_row_actions[1].setChecked(True)  # two rows share the area
-    qtbot.wait(50)
+    qtbot.waitUntil(
+        lambda: abs(window.trace_plots[1].height() - window.trace_plots[3].height()) < 30,
+        timeout=WAIT_MS,
+    )
     assert window.trace_rows_button.text() == "ROI 2, ROI 4"
     assert window.trace_plots[1].isVisible() and window.trace_plots[3].isVisible()
     assert window.trace_workspace.height() >= max(2 * 230, viewport - 4)
@@ -1713,7 +1719,9 @@ def test_gui_rows_menu_shows_only_checked_roi_traces(qtbot, tmp_path: Path) -> N
     assert not window.trace_plots[1].getAxis("bottom").label.isVisible()  # only the bottom row
 
     window.trace_rows_menu.actions()[0].trigger()  # Select all
-    qtbot.wait(50)
+    qtbot.waitUntil(
+        lambda: all(plot.isVisible() for plot in window.trace_plots.values()), timeout=WAIT_MS
+    )
     assert all(plot.isVisible() for plot in window.trace_plots.values())
     assert all(action.isChecked() for action in window.trace_row_actions.values())
     assert window.trace_workspace.height() == 6 * 230
@@ -1767,10 +1775,12 @@ def test_gui_rows_ticked_back_after_none_fill_the_trace_area(qtbot, tmp_path: Pa
     viewport = window.trace_scroll.viewport().height()
     assert viewport > 230
     window.trace_row_actions[0].setChecked(True)
-    qtbot.wait(50)
-    assert window.trace_plots[0].height() >= viewport - 40
+    qtbot.waitUntil(lambda: window.trace_plots[0].height() >= viewport - 40, timeout=WAIT_MS)
     window.trace_row_actions[1].setChecked(True)
-    qtbot.wait(50)
+    qtbot.waitUntil(
+        lambda: min(window.trace_plots[row].height() for row in (0, 1)) > viewport / 2 - 60,
+        timeout=WAIT_MS,
+    )
     heights = [window.trace_plots[row].height() for row in (0, 1)]
     assert sum(heights) >= viewport - 40
     assert min(heights) > viewport / 2 - 60
@@ -2231,7 +2241,10 @@ def test_gui_one_roi_trace_fills_the_trace_area(qtbot, tmp_path: Path) -> None:
     window.resize(1600, 1000)
     window.show()
     window._prepare_trace_curves(demo_config(tmp_path, fiber_count=1))
-    qtbot.wait(50)
+    qtbot.waitUntil(
+        lambda: window.trace_plots[0].height() >= window.trace_scroll.viewport().height() - 40,
+        timeout=WAIT_MS,
+    )
     viewport = window.trace_scroll.viewport().height()
     assert viewport > 230
     assert window.trace_workspace.height() >= viewport - 4
