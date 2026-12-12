@@ -436,6 +436,8 @@ class _RWDSession:
         self._ttl_sequence = 0
         self._ignored_edges = 0
         self._early_edges = 0
+        self._unselected_edges: dict[int, int] = {}
+        """Per input line: edges of the polarity the input is set not to record."""
         self._retransmissions = 0
         self._edges: list[TTLEdge] = []
         self._events: list[SystemEvent] = []
@@ -580,6 +582,14 @@ class _RWDSession:
                 self._event(
                     "rwd_ttl_edges_before_recording",
                     f"{self._early_edges} edge(s) before the first exposure were not recorded",
+                )
+            for line, count in sorted(self._unselected_edges.items()):
+                ttl = self._ttl_lines[line]
+                kind = "falling" if ttl.edges.value == "rising" else "rising"
+                self._event(
+                    "rwd_ttl_edges_not_selected",
+                    f"input {line} ({ttl.label}) is set to record {ttl.edges.value} edges "
+                    f"only; its {count} {kind} edge(s) were not recorded",
                 )
             if self._retransmissions:
                 self._event(
@@ -1227,6 +1237,8 @@ class _RWDSession:
                 self._early_edges += 1
                 continue
             if ttl.edges.value not in {"both", aligned.edge.edge}:
+                line = aligned.edge.line
+                self._unselected_edges[line] = self._unselected_edges.get(line, 0) + 1
                 continue
             self._edges.append(
                 TTLEdge(
