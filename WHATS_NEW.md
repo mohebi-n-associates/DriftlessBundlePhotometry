@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.83 - 2026-12-11
+
+### Changed
+
+- Event marks are cheaper to draw. Each mark keeps its labelled line on one trace row,
+  and the other rows share one batched item per colour, as TTL edges already did. A
+  long session with many marks no longer slows every repaint. Display only.
+
 ## 0.4.82 - 2026-12-11
 
 ### Fixed
