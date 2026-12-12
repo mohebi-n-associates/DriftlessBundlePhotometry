@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Pull requests run CI on every push to their branch; pushing to any branch as well
+  # ran the whole matrix twice per change.
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
   # release.yml runs this whole workflow on the release tag before building anything.
