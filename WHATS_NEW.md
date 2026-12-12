@@ -8,6 +8,22 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.77 - 2026-12-11
+
+### Changed
+
+- The source release (sdist) now holds only the package, its tests, tools, and
+  documentation. It no longer ships the legacy MATLAB/Arduino archive.
+- The Windows build no longer asks PyInstaller to compress with UPX, which can corrupt
+  Qt and Vimba X DLLs and trigger antivirus scanners.
+- `.gitignore` now covers USB captures (`*.pcap`, `*.pcapng`), firmware and vendor
+  binaries, and editor folders.
+
+### Fixed
+
+- A failing wheel smoke test now prints the failed command's output instead of only
+  `CalledProcessError`.
+
 ## 0.4.76 - 2026-12-11
 
 ### Fixed

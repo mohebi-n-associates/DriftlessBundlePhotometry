@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "driftless-bundle-photometry"
-version = "0.4.76"
+version = "0.4.77"
 description = "Trace-first multichannel fiber photometry acquisition and NWB recording"
 readme = "readme.md"
 requires-python = ">=3.11,<3.14"
@@ -50,6 +50,7 @@ gui = [
 ]
 dev = [
   "driftless-bundle-photometry[gui]",
+  "hatchling>=1.27,<2",  # the build backend; tests build the sdist to check its contents
   "pytest>=8.3,<9",
   "pytest-cov>=6,<7",
   "pytest-qt>=4.4,<5",
@@ -74,6 +75,21 @@ driftless-photometry = "driftless_photometry.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/driftless_photometry"]
+
+[tool.hatch.build.targets.sdist]
+# The source release is the package, its tests, and its documentation. The legacy
+# MATLAB/Arduino archive (binaries, a compiled .hex, machine paths) and packaging
+# internals stay in the repository only.
+only-include = [
+  "src",
+  "tests",
+  "tools",
+  "docs",
+  "constraints",
+  "readme.md",
+  "LICENSE",
+  "WHATS_NEW.md",
+]
 
 [tool.pytest.ini_options]
 addopts = "-ra --strict-markers"
