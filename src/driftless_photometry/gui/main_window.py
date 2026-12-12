@@ -136,6 +136,7 @@ from .bleach import BleachDialog, BleachPlan, BleachRecord, led_duty_fraction
 from .branding import logo_path
 from .choice_combo import ChoiceCombo
 from .crosstalk import CrosstalkDialog
+from .error_log import log_failure
 from .gc_thread import install_main_thread_gc
 from .output_program import OutputProgramDialog, describe_program
 from .plot_interaction import (
@@ -5419,14 +5420,7 @@ class MainWindow(QMainWindow):
     def _log_failure(self, title: str, traceback_text: str) -> None:
         """Append a failure to ``logs/dbf-errors.log`` in the settings folder."""
 
-        try:
-            log_dir = settings_root() / "logs"
-            log_dir.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(UTC).astimezone().isoformat(timespec="seconds")
-            with (log_dir / "dbf-errors.log").open("a", encoding="utf-8") as log:
-                log.write(f"=== {stamp} {title}\n{traceback_text.rstrip()}\n\n")
-        except OSError:
-            pass
+        log_failure(title, traceback_text)
 
     def _set_busy_controls(self, busy: bool) -> None:
         if hasattr(self, "marker_buttons"):
