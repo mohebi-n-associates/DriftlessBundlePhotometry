@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.76 - 2026-12-11
+
+### Fixed
+
+- With **dF/F, control fit** selected but no 405/410 nm control enabled, the hint under
+  the traces now says the median baseline is used instead. Before, it still said the
+  control was fitted.
+
 ## 0.4.75 - 2026-12-11
 
 ### Fixed

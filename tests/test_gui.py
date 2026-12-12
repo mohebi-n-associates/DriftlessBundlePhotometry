@@ -2781,3 +2781,24 @@ def test_the_error_log_is_rotated_when_it_grows_large(monkeypatch) -> None:
     older = path.with_name(error_log.ERROR_LOG_NAME + ".1")
     assert older.exists() and path.exists()
     assert path.stat().st_size < 300
+
+
+def test_control_fit_says_when_there_is_no_control_to_fit(qtbot, tmp_path: Path) -> None:
+    window = MainWindow(output_directory=tmp_path, default_fibers=1)
+    qtbot.addWidget(window)
+    config = demo_config(tmp_path, fiber_count=1)
+    no_control = config.model_copy(
+        update={
+            "channels": tuple(
+                channel.model_copy(update={"enabled": int(channel.wavelength_nm) != 405})
+                for channel in config.channels
+            )
+        }
+    )
+    window.trace_mode_combo.setCurrentIndex(window.trace_mode_combo.findData("dff_fit"))
+
+    window._prepare_trace_curves(no_control)
+    assert "No 405/410 nm control" in window.trace_baseline_hint.text()
+
+    window._prepare_trace_curves(config)
+    assert "control fitted" in window.trace_baseline_hint.text()

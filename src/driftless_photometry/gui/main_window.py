@@ -1885,6 +1885,8 @@ class MainWindow(QMainWindow):
             "CAMERA 1 — 410/470 NM" if two_cameras else "CAMERA"
         )
         self._active_trace_wavelengths = tuple(int(w) for w in profile.wavelengths)
+        if hasattr(self, "trace_baseline_hint"):
+            self._update_trace_baseline_hint()
         for wavelength_nm, check in self.trace_wavelength_checks.items():
             check.setVisible(wavelength_nm in self._active_trace_wavelengths)
         if not is_rwd:
@@ -4442,6 +4444,7 @@ class MainWindow(QMainWindow):
         self._active_trace_wavelengths = tuple(
             int(channel.wavelength_nm) for channel in config.enabled_channels
         )
+        self._update_trace_baseline_hint()
         self._trace_roi_indices = {
             roi.fiber_id: index for index, roi in enumerate(config.enabled_rois)
         }
@@ -4615,12 +4618,7 @@ class MainWindow(QMainWindow):
         is_dff = mode in _DFF_MODES
         self.trace_baseline_spin.setEnabled(is_dff)
         self.trace_baseline_hint.setEnabled(is_dff)
-        self.trace_baseline_hint.setText(
-            {
-                "dff_fit": "F0: control fitted to each signal; control hidden",
-                "dff_rolling": "F0: median of the preceding window",
-            }.get(mode, "median F0 per ROI and wavelength")
-        )
+        self._update_trace_baseline_hint()
         self._place_red_trace_curves()
         for row, plot in self.trace_plots.items():
             _label_trace_axis(plot, dff=is_dff)
@@ -4628,6 +4626,19 @@ class MainWindow(QMainWindow):
         self._autorange_trace_y()
         self._apply_trace_visibility()
         self._refresh_all_trace_curves()
+
+    def _update_trace_baseline_hint(self) -> None:
+        mode = self.trace_mode_combo.currentData()
+        if mode == "dff_fit" and self._trace_control_wavelength() is None:
+            # Without a control the display falls back to the median F0; say so rather
+            # than claim a fit (before 0.4.76 the hint still said "control fitted").
+            text = "No 405/410 nm control enabled - F0: median per ROI and wavelength"
+        else:
+            text = {
+                "dff_fit": "F0: control fitted to each signal; control hidden",
+                "dff_rolling": "F0: median of the preceding window",
+            }.get(mode, "median F0 per ROI and wavelength")
+        self.trace_baseline_hint.setText(text)
 
     def _update_trace_horizon_availability(self, duration_s: float) -> None:
         operation = "preview" if self._operation_kind == "preview" else "recording"
