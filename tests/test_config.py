@@ -232,6 +232,7 @@ def _rwd_payload(tmp_path: Path) -> dict:
         (lambda p: p["camera"].update(requested_fps=121.0), "between 10 and 120 Hz"),
         (lambda p: p["camera"].update(exposure_us=47_371.0), "must not exceed 47370 us"),
         (lambda p: p["camera"].update(exposure_us=400.0), "at least 500 us"),
+        (lambda p: p["camera"].update(exposure_us=10_005), "multiple of 10 us"),
         (
             lambda p: p["rois"][0].update(
                 camera2_center_x_px=None, camera2_center_y_px=None, camera2_radius_px=None
@@ -376,3 +377,10 @@ def test_rwd_profile_caps_the_frame_rate_at_80_hz_for_two_leds_and_120_otherwise
     assert RWD_PROFILE.maximum_frame_rate_hz((Wavelength.GREEN_470, Wavelength.RED_560)) == 80.0
     assert RWD_PROFILE.maximum_frame_rate_hz(RWD_PROFILE.wavelengths) is None
     assert RWD_PROFILE.maximum_frame_rate_hz((Wavelength.CONTROL_410,)) is None
+
+
+def test_custom_exposure_needs_no_controller_unit(tmp_path: Path) -> None:
+    payload = demo_config(tmp_path, fiber_count=1).model_dump()
+    payload["camera"].update(exposure_us=10_005)
+
+    assert SessionConfig.model_validate(payload).camera.exposure_us == 10_005
