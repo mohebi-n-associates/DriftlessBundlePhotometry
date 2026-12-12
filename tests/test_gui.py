@@ -2817,3 +2817,37 @@ def test_control_fit_says_when_there_is_no_control_to_fit(qtbot, tmp_path: Path)
 
     window._prepare_trace_curves(config)
     assert "control fitted" in window.trace_baseline_hint.text()
+
+
+def test_preview_and_live_view_build_their_rig_on_the_worker_thread(tmp_path: Path) -> None:
+    import threading
+
+    from driftless_photometry.gui.worker import LiveViewWorker, PreviewWorker
+
+    config = demo_config(tmp_path, fiber_count=1)
+    built_on: list[str] = []
+    requests: list[tuple] = []
+
+    class Rig:
+        def stop(self) -> None:
+            requests.append(("stop",))
+
+        def request_led_power(self, wavelength, percent) -> None:
+            requests.append(("power", wavelength, percent))
+
+    def factory(_config):
+        built_on.append(threading.current_thread().name)
+        return Rig()
+
+    for worker_type in (PreviewWorker, LiveViewWorker):
+        built_on.clear()
+        requests.clear()
+        worker = worker_type(config, factory, duration_s=1.0)
+        assert built_on == []  # nothing built on the GUI thread
+        worker.request_led_power(470, 12.0)  # before the rig exists: kept
+        worker.request_stop()
+        thread = threading.Thread(target=worker._source.build, name="worker-thread")
+        thread.start()
+        thread.join()
+        assert built_on == ["worker-thread"]
+        assert requests == [("power", 470, 12.0), ("stop",)]
