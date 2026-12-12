@@ -476,6 +476,8 @@ class SystemProfile:
     default_camera: CameraConfig
     frame_rate_caps_hz: Mapping[frozenset[Wavelength], float] = field(default_factory=dict)
     """Highest total frame rate for LED selections that only start reliably below it."""
+    exposure_step_us: int | None = None
+    """The controller's exposure unit; the exposure must be a whole number of them."""
 
     def camera_for(self, wavelength: Wavelength) -> int:
         return self.wavelength_cameras[wavelength]
@@ -541,6 +543,9 @@ RWD_PROFILE = SystemProfile(
     integer_frame_rate=True,
     minimum_exposure_us=500.0,
     exposure_margin_us=2630.0,
+    # The board times the LED pulse in 10 us units; the camera takes the exposure as
+    # given. A remainder would make the two differ.
+    exposure_step_us=10,
     sensor_size_px=(728, 544),
     ttl_output_count=4,
     hardware_failsafe=False,
@@ -732,6 +737,12 @@ class SessionConfig(BaseModel):
         floor = profile.minimum_exposure_us
         if floor is not None and camera.exposure_us < floor:
             raise ValueError(f"{name} exposure must be at least {floor:g} us")
+        step = profile.exposure_step_us
+        if step is not None and camera.exposure_us % step:
+            raise ValueError(
+                f"{name} exposure must be a multiple of {step} us (the controller's unit), "
+                f"so the LED pulse matches the camera exposure; got {camera.exposure_us} us"
+            )
         needs_camera2 = any(
             profile.camera_for(channel.wavelength_nm) == 2 for channel in self.enabled_channels
         )

@@ -350,7 +350,7 @@ class RWDControllerTransport:
     def _handshake(self) -> RWDControllerIdentity:
         self._replies.clear()
         for body in (version_query(), model_query()):
-            self._sequence += 1
+            self._sequence = (self._sequence + 1) & 0xFFFF
             self._write(body.to_message(self._sequence))
         deadline = self._clock() + self._handshake_timeout_s
         while self._clock() < deadline:

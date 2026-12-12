@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.71 - 2026-12-11
+
+### Fixed
+
+- RWD settings now require an exposure in whole 10 µs steps, the unit the controller
+  times its LED pulse in. Before, an exposure such as 10 005 µs (possible only in
+  hand-edited settings) was rounded for the LED but not for the camera, so the two
+  differed slightly. The GUI already offered only 10 µs steps.
+
 ## 0.4.70 - 2026-12-11
 
 ### Fixed
