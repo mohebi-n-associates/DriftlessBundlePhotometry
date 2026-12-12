@@ -47,7 +47,11 @@ What the host implements (tested against fake serial ports, not firmware):
   `READY`), `configure()` (waits for the `ACK` naming its CONFIG), and `service()`
   (sends a `HEARTBEAT` every 0.5 s and raises a controller-disconnect fault when
   nothing has arrived for 2 s);
-- a best-effort `STOP` before closing.
+- a `STOP` before closing. If it cannot be sent, the port is still released and a
+  controller-disconnect fault says the LEDs depend on the firmware's own watchdog.
+  Serial-port errors are controller-disconnect faults, and one lock covers send, read,
+  and close. Whether a controller that was never armed confirms `STOP` is not yet
+  specified, so the host does not wait for a confirmation.
 
 Not yet specified or enforced: per-stream sequence numbering for `EXPOSURE` and `TTL`,
 and payload schemas for each message type. Both belong with the firmware design.

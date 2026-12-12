@@ -8,6 +8,21 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.72 - 2026-12-11
+
+### Fixed
+
+- Custom controller transport: a STOP that cannot be sent when the port closes is now
+  reported as a controller-disconnect fault (after the port is released) instead of
+  being ignored. When an error is already closing the transport, the unsent STOP is
+  attached as a note to that error.
+- Custom controller transport: serial-port errors now come out as
+  controller-disconnect faults instead of raw `OSError`. One lock now covers sending,
+  reading, and closing, so a close from another thread cannot race a read.
+- The Thorlabs SDK check no longer claims more than it knows: the Python module can
+  import without its native DLLs, which load only when a camera opens. It also
+  reports, instead of raising, any error from the vendor module's import.
+
 ## 0.4.71 - 2026-12-11
 
 ### Fixed

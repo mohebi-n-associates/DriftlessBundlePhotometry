@@ -21,6 +21,13 @@ from .controller_protocol import (
 )
 
 
+def _link_fault(action: str, error: OSError) -> AcquisitionFault:
+    return AcquisitionFault(
+        AcquisitionFaultCode.CONTROLLER_DISCONNECT,
+        f"timing controller serial port: {action}: {error}",
+    )
+
+
 class SerialLike(Protocol):
     is_open: bool
     in_waiting: int
@@ -38,7 +45,12 @@ SerialFactory = Callable[..., SerialLike]
 
 
 class SerialControllerTransport:
-    """Own one serial port and make a best-effort STOP before every normal close."""
+    """Own one serial port and send STOP before every close.
+
+    One lock covers writing, reading, and closing, so a ``close`` from another thread
+    (the GUI's, say) cannot pull the port from under a read. Serial-port errors come out
+    as ``AcquisitionFault(CONTROLLER_DISCONNECT)`` rather than raw ``OSError``.
+    """
 
     def __init__(
         self,
@@ -65,7 +77,7 @@ class SerialControllerTransport:
         self._serial: SerialLike | None = None
         self._decoder = MessageStreamDecoder()
         self._next_sequence = 0
-        self._write_lock = threading.Lock()
+        self._lock = threading.RLock()
         self._heartbeat_interval_s = heartbeat_interval_s
         self._watchdog_timeout_s = watchdog_timeout_s
         self._clock = clock
@@ -107,14 +119,19 @@ class SerialControllerTransport:
             raise
 
     def send(self, message_type: MessageType, payload: dict[str, object]) -> int:
-        serial_port = self._require_open()
-        with self._write_lock:
+        with self._lock:
+            serial_port = self._require_open()
             sequence = self._next_sequence
             encoded = encode_message(ControllerMessage(message_type, sequence, payload))
-            written = serial_port.write(encoded)
-            if written != len(encoded):
-                raise OSError(f"short controller serial write: {written} of {len(encoded)} bytes")
-            serial_port.flush()
+            try:
+                written = serial_port.write(encoded)
+                if written != len(encoded):
+                    raise OSError(
+                        f"short controller serial write: {written} of {len(encoded)} bytes"
+                    )
+                serial_port.flush()
+            except OSError as error:
+                raise _link_fault(f"could not send {message_type.value}", error) from error
             self._next_sequence += 1
             self._last_sent_s = self._clock()
             return sequence
@@ -122,14 +139,19 @@ class SerialControllerTransport:
     def read_available(self) -> tuple[ControllerMessage | MalformedControllerLine, ...]:
         """Every complete line received so far, in order, including malformed ones."""
 
-        serial_port = self._require_open()
-        waiting = serial_port.in_waiting
-        # Feed even with nothing new: lines already buffered must still be delivered.
-        received = self._decoder.feed(serial_port.read(waiting) if waiting > 0 else b"")
-        if received:
-            self._last_received_s = self._clock()
-        pending, self._pending = self._pending, []
-        return (*pending, *received)
+        with self._lock:
+            serial_port = self._require_open()
+            try:
+                waiting = serial_port.in_waiting
+                # Feed even with nothing new: buffered lines must still be delivered.
+                data = serial_port.read(waiting) if waiting > 0 else b""
+            except OSError as error:
+                raise _link_fault("could not read", error) from error
+            received = self._decoder.feed(data)
+            if received:
+                self._last_received_s = self._clock()
+            pending, self._pending = self._pending, []
+            return (*pending, *received)
 
     def handshake(self, timeout_s: float = 2.0) -> dict[str, object]:
         """Wait for the controller's READY to the HELLO sent on open; return its payload.
@@ -204,17 +226,35 @@ class SerialControllerTransport:
             self._pending = kept + self._pending
 
     def close(self) -> None:
-        serial_port = self._serial
-        if serial_port is None:
-            return
-        try:
-            if serial_port.is_open:
-                with suppress(OSError, RuntimeError):
-                    self.send(MessageType.STOP, {"reason": "host_transport_close"})
-        finally:
-            serial_port.close()
-            self._serial = None
-            self._decoder = MessageStreamDecoder()
+        """Send STOP, then release the port, even if STOP could not be sent.
+
+        A STOP that could not be sent is reported after the port is released, as a
+        controller-disconnect fault: the LEDs then rely on the firmware's own watchdog,
+        and the operator must be told.
+        """
+
+        with self._lock:
+            serial_port = self._serial
+            if serial_port is None:
+                return
+            failure: Exception | None = None
+            try:
+                if serial_port.is_open:
+                    try:
+                        self.send(MessageType.STOP, {"reason": "host_transport_close"})
+                    except (AcquisitionFault, RuntimeError) as error:
+                        failure = error
+            finally:
+                with suppress(OSError):
+                    serial_port.close()
+                self._serial = None
+                self._decoder = MessageStreamDecoder()
+            if failure is not None:
+                raise AcquisitionFault(
+                    AcquisitionFaultCode.CONTROLLER_DISCONNECT,
+                    f"STOP could not be sent to the timing controller before closing "
+                    f"({failure}); its LEDs are off only if its watchdog turned them off",
+                ) from failure
 
     def _require_open(self) -> SerialLike:
         if not self.is_open or self._serial is None:
@@ -225,5 +265,10 @@ class SerialControllerTransport:
         self.open()
         return self
 
-    def __exit__(self, *exc_info: object) -> None:
-        self.close()
+    def __exit__(self, exc_type: object, exc: BaseException | None, _tb: object) -> None:
+        try:
+            self.close()
+        except AcquisitionFault as error:
+            if exc is None:
+                raise
+            exc.add_note(str(error))  # keep the original error; report the unsent STOP

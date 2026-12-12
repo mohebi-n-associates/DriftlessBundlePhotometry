@@ -34,7 +34,7 @@ def sdk_status() -> ThorlabsSDKStatus:
         )
     try:
         importlib.import_module("thorlabs_tsi_sdk.tl_camera")
-    except (ImportError, OSError) as error:
+    except Exception as error:  # the wrapper may fail in its own ways, not only ImportError
         return ThorlabsSDKStatus(
             platform_supported=True,
             sdk_importable=False,
@@ -43,7 +43,12 @@ def sdk_status() -> ThorlabsSDKStatus:
     return ThorlabsSDKStatus(
         platform_supported=True,
         sdk_importable=True,
-        detail="vendor SDK import succeeded; physical camera is not yet bench-validated",
+        # The Python wrapper imports without the native DLLs; they load only when
+        # TLCameraSDK() is created, so this cannot prove the SDK will run.
+        detail=(
+            "the vendor SDK's Python module imported; its native DLLs load only when a "
+            "camera is opened, and the physical camera is not yet bench-validated"
+        ),
     )
 
 
