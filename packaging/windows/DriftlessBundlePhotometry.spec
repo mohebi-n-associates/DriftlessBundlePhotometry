@@ -73,7 +73,7 @@ executable = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,
     console=False,
     disable_windowed_traceback=False,
     argv_emulation=False,
@@ -88,7 +88,8 @@ application = COLLECT(
     analysis.binaries,
     analysis.datas,
     strip=False,
-    upx=True,
+    # UPX can corrupt Qt and Vimba X DLLs and trips antivirus scanners; never compress.
+    upx=False,
     upx_exclude=[],
     name="DriftlessBundlePhotometry",
 )

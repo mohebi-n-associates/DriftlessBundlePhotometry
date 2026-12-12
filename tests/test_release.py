@@ -130,3 +130,48 @@ def test_every_workflow_action_is_pinned_to_a_commit() -> None:
             )
     release = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "continue-on-error" not in release
+
+
+def test_the_source_release_leaves_out_the_legacy_archive(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+    import tarfile
+
+    root = Path(__file__).resolve().parents[1]
+    subprocess.run(
+        [sys.executable, "-m", "hatchling", "build", "-t", "sdist", "-d", str(tmp_path)],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    )
+    (sdist,) = tmp_path.glob("*.tar.gz")
+    with tarfile.open(sdist) as archive:
+        names = archive.getnames()
+
+    assert any(name.endswith("src/driftless_photometry/__init__.py") for name in names)
+    assert any(name.endswith("/tests/conftest.py") for name in names)
+    assert not any("old mescoscope" in name for name in names)
+    assert not any(name.endswith((".hex", ".mlapp", ".pcapng")) for name in names)
+
+
+def test_wheel_smoke_shows_a_failed_commands_output(tmp_path: Path, capsys) -> None:
+    import os
+    import subprocess
+    import sys
+
+    import pytest
+
+    from tools.wheel_smoke import _run
+
+    with pytest.raises(subprocess.CalledProcessError):
+        _run(
+            [sys.executable, "-c", "import sys; print('why it failed'); sys.exit(3)"],
+            cwd=tmp_path,
+            environment=dict(os.environ),
+        )
+    assert "why it failed" in capsys.readouterr().out
+
+
+def test_the_windows_build_never_compresses_with_upx() -> None:
+    spec = Path(__file__).resolve().parents[1] / "packaging/windows/DriftlessBundlePhotometry.spec"
+    assert "upx=True" not in spec.read_text(encoding="utf-8")

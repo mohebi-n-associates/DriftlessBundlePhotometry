@@ -17,3 +17,16 @@ dist/
 *.rwd-wire.partial
 demo-output/
 old mescoscope/averages.dat
+
+# Never commit USB captures of RWD sessions (agent contract), firmware builds, or
+# vendor binaries.
+*.pcap
+*.pcapng
+*.hex
+*.dll
+*.exe
+*.asv
+wheelhouse/
+coverage.xml
+.idea/
+.vscode/

@@ -28,14 +28,17 @@ def _run(
         command,
         cwd=cwd,
         env=environment,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
+    # Print before checking: with check=True a failure showed only CalledProcessError,
+    # never what the installed command printed.
     if completed.stdout:
         print(completed.stdout, end="")
     if completed.stderr:
         print(completed.stderr, end="", file=sys.stderr)
+    completed.check_returncode()
     return completed
 
 
