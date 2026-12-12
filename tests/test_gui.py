@@ -2851,3 +2851,31 @@ def test_preview_and_live_view_build_their_rig_on_the_worker_thread(tmp_path: Pa
         thread.join()
         assert built_on == ["worker-thread"]
         assert requests == [("power", 470, 12.0), ("stop",)]
+
+
+def test_event_marks_draw_one_labelled_line_and_batch_the_other_rows(qtbot, tmp_path: Path) -> None:
+    import pyqtgraph as pg
+
+    from driftless_photometry.domain import EventMark
+    from driftless_photometry.gui.trace_markers import ShadedSpansItem, VerticalLinesItem
+
+    window = MainWindow(output_directory=tmp_path, default_fibers=6)
+    qtbot.addWidget(window)
+    window._prepare_trace_curves(demo_config(tmp_path, fiber_count=6))
+    marks = [EventMark(float(k), f"tone {k}", "key") for k in range(200)]
+    marks.append(EventMark(250.0, "program", "output", duration_s=2.0))
+
+    window._show_event_marks(marks)
+
+    def items(row, kind):
+        return [item for item in window.trace_plots[row].items if isinstance(item, kind)]
+
+    labelled = [i for i in items(0, pg.InfiniteLine) if i.pen.widthF() != 1]
+    assert len(labelled) == 201  # one per mark, on the first row only
+    for row in range(1, 6):
+        assert not [i for i in items(row, pg.InfiniteLine) if i.pen.widthF() != 1]
+        batched = items(row, VerticalLinesItem)
+        assert sum(len(item.positions) for item in batched) == 201
+        assert len(batched) <= 3  # one item per mark colour
+        (spans,) = items(row, ShadedSpansItem)
+        assert spans.spans == [(250.0, 252.0, "program")]

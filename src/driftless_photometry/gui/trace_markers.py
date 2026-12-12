@@ -80,9 +80,10 @@ class VerticalLinesItem(_ViewSpanningItem):
 class ShadedSpansItem(_ViewSpanningItem):
     """Full-height shaded spans, each with a reason shown on hover."""
 
-    def __init__(self, brush: QBrush) -> None:
+    def __init__(self, brush: QBrush, hover_prefix: str = "Invalid") -> None:
         super().__init__()
         self._brush = brush
+        self._hover_prefix = hover_prefix
         self.spans: list[tuple[float, float, str]] = []
         self.setAcceptHoverEvents(True)
 
@@ -95,7 +96,7 @@ class ShadedSpansItem(_ViewSpanningItem):
 
     def hoverMoveEvent(self, event: object) -> None:
         reasons = self.reasons_at(event.pos().x())
-        self.setToolTip("\n".join(f"Invalid: {reason}" for reason in reasons))
+        self.setToolTip("\n".join(f"{self._hover_prefix}: {reason}" for reason in reasons))
         super().hoverMoveEvent(event)
 
     def hoverLeaveEvent(self, event: object) -> None:

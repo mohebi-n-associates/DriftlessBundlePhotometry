@@ -397,6 +397,14 @@ def _run_update_check(relay: _UpdateRelay, manual: bool) -> None:
         relay.checked.emit(result, manual)
 
 
+_MAX_EVENT_MARKS = 512
+"""Event marks drawn at once; older ones leave the display (never the recording)."""
+
+
+def _event_mark_color(mark: EventMark) -> str:
+    return {"ttl": "#ffd166", "output": "#7bdff2", "note": _NOTE_COLOR}.get(mark.source, "#f78fb3")
+
+
 class MainWindow(QMainWindow):
     """Simulator-backed GUI; physical adapters plug into the same acquisition engine."""
 
@@ -1045,6 +1053,8 @@ class MainWindow(QMainWindow):
             self._marker_shortcuts.append(shortcut)
         self._event_marks_shown: list[EventMark] = []
         self._event_graphics: list[list[tuple[object, object]]] = []
+        self._event_line_items: dict[tuple[int, str], VerticalLinesItem] = {}
+        self._event_span_items: dict[int, ShadedSpansItem] = {}
         self._ttl_edges_shown: list[tuple[int, float]] = []
         self._ttl_items: dict[tuple[int, int], VerticalLinesItem] = {}
         self._invalid_spans: list[tuple[float, float, str]] = []
@@ -2701,50 +2711,90 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Marked {name!r}")
 
     def _show_event_marks(self, marks: Sequence[EventMark]) -> None:
+        """Draw marks: a labelled line on one row, batched lines and spans elsewhere.
+
+        Before 0.4.83 every mark was a line (and, with a duration, a region) on every
+        row: up to 4 608 items for 512 marks on nine rows, each re-examined at every
+        repaint. Now each mark keeps one labelled line, and the other rows share one
+        batched item per colour, as TTL edges do. Display only.
+        """
+
+        if not marks:
+            return
         for mark in marks:
             self._event_marks_shown.append(mark)
             self._draw_event_mark(mark)
-            if len(self._event_marks_shown) > 512:
+            if len(self._event_marks_shown) > _MAX_EVENT_MARKS:
                 del self._event_marks_shown[0]
                 for plot, item in self._event_graphics.pop(0):
                     plot.removeItem(item)
+        self._refresh_event_mark_items()
+
+    def _event_mark_rows(self, mark: EventMark) -> tuple[int, list[int]]:
+        """The row that carries the mark's label, and every row the mark is drawn on."""
+
+        note_row = self._trace_roi_indices.get(mark.fiber_id) if mark.fiber_id else None
+        if note_row is not None:
+            return note_row, [note_row]
+        return 0, list(self.trace_plots)
 
     def _draw_event_mark(self, mark: EventMark) -> None:
-        graphics = []
-        color = {"ttl": "#ffd166", "output": "#7bdff2", "note": _NOTE_COLOR}.get(
-            mark.source, "#f78fb3"
-        )
+        color = _event_mark_color(mark)
         if mark.source == "note":
             self._record_note_history(mark)
-        note_row = self._trace_roi_indices.get(mark.fiber_id) if mark.fiber_id else None
-        for row, plot in self.trace_plots.items():
-            if note_row is not None and row != note_row:
+        label_row, _rows = self._event_mark_rows(mark)
+        plot = self.trace_plots.get(label_row)
+        if plot is None:
+            self._event_graphics.append([])
+            return
+        line = pg.InfiniteLine(
+            pos=mark.timestamp_s,
+            angle=90,
+            movable=False,
+            pen=pg.mkPen(color, width=1.2, style=Qt.PenStyle.DashLine),
+            label=mark.name[:24] + ("…" if len(mark.name) > 24 else ""),
+            labelOpts={"position": 0.92, "color": color, "movable": False},
+        )
+        line.setZValue(20)
+        plot.addItem(line)
+        self._event_graphics.append([(plot, line)])
+
+    def _refresh_event_mark_items(self) -> None:
+        lines: dict[tuple[int, str], list[float]] = {}
+        spans: dict[int, list[tuple[float, float, str]]] = {}
+        for mark in self._event_marks_shown:
+            label_row, rows = self._event_mark_rows(mark)
+            color = _event_mark_color(mark)
+            for row in rows:
+                if row != label_row:
+                    lines.setdefault((row, color), []).append(mark.timestamp_s)
+                if mark.duration_s > 0:
+                    spans.setdefault(row, []).append(
+                        (mark.timestamp_s, mark.timestamp_s + mark.duration_s, mark.name)
+                    )
+        for key in set(lines) | set(self._event_line_items):
+            row, color = key
+            plot = self.trace_plots.get(row)
+            if plot is None:
                 continue
-            label_row = note_row if note_row is not None else 0
-            if mark.duration_s > 0:
-                region = pg.LinearRegionItem(
-                    values=(mark.timestamp_s, mark.timestamp_s + mark.duration_s),
-                    movable=False,
-                    brush=pg.mkBrush(123, 223, 242, 40),
-                    pen=pg.mkPen(None),
-                )
-                region.setZValue(-5)
-                plot.addItem(region)
-                graphics.append((plot, region))
-            line = pg.InfiniteLine(
-                pos=mark.timestamp_s,
-                angle=90,
-                movable=False,
-                pen=pg.mkPen(color, width=1.2, style=Qt.PenStyle.DashLine),
-                label=(mark.name[:24] + ("…" if len(mark.name) > 24 else ""))
-                if row == label_row
-                else None,
-                labelOpts={"position": 0.92, "color": color, "movable": False},
-            )
-            line.setZValue(20)
-            plot.addItem(line)
-            graphics.append((plot, line))
-        self._event_graphics.append(graphics)
+            item = self._event_line_items.get(key)
+            if item is None:
+                item = VerticalLinesItem(pg.mkPen(color, width=1.2, style=Qt.PenStyle.DashLine))
+                item.setZValue(20)
+                plot.addItem(item, ignoreBounds=True)
+                self._event_line_items[key] = item
+            item.set_positions(lines.get(key, []))
+        for row in set(spans) | set(self._event_span_items):
+            plot = self.trace_plots.get(row)
+            if plot is None:
+                continue
+            item = self._event_span_items.get(row)
+            if item is None:
+                item = ShadedSpansItem(pg.mkBrush(123, 223, 242, 40), hover_prefix="Output")
+                item.setZValue(-5)
+                plot.addItem(item, ignoreBounds=True)
+                self._event_span_items[row] = item
+            item.set_spans(spans.get(row, []))
 
     def _build_notes_row(self) -> QHBoxLayout:
         row = QHBoxLayout()
@@ -4434,6 +4484,8 @@ class MainWindow(QMainWindow):
             self._snr_note = None
         self._event_marks_shown = []
         self._event_graphics = []
+        self._event_line_items: dict[tuple[int, str], VerticalLinesItem] = {}
+        self._event_span_items: dict[int, ShadedSpansItem] = {}
         self._ttl_edges_shown: list[tuple[int, float]] = []
         self._ttl_items: dict[tuple[int, int], VerticalLinesItem] = {}
         self._invalid_spans: list[tuple[float, float, str]] = []
