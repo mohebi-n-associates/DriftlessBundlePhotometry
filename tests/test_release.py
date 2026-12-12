@@ -187,3 +187,16 @@ def test_wheel_smoke_shows_a_failed_commands_output(tmp_path: Path, capsys) -> N
 def test_the_windows_build_never_compresses_with_upx() -> None:
     spec = Path(__file__).resolve().parents[1] / "packaging/windows/DriftlessBundlePhotometry.spec"
     assert "upx=True" not in spec.read_text(encoding="utf-8")
+
+
+def test_the_installer_asks_before_installing_an_older_version() -> None:
+    script = (
+        Path(__file__).resolve().parents[1] / "packaging/windows/DriftlessBundlePhotometry.iss"
+    ).read_text(encoding="utf-8")
+    app_id = script.split("AppId={{", 1)[1].split("}", 1)[0]
+
+    assert "function InitializeSetup(): Boolean;" in script
+    # The guard reads the version this same AppId registered when it was installed.
+    assert f"Uninstall\\{{{app_id}}}_is1" in script
+    assert "CompareVersions('{#AppVersion}', Installed) < 0" in script
+    assert "MB_YESNO, IDNO) = IDYES" in script  # silent installs answer No

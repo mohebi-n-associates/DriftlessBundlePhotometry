@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.81 - 2026-12-11
+
+### Changed
+
+- The Windows installer now asks before installing an older DBF over a newer one, and a
+  silent install refuses. This protects installers from this version on; installers
+  published earlier have no such check.
+
 ## 0.4.80 - 2026-12-11
 
 ### Changed
