@@ -6,6 +6,7 @@ import hashlib
 import json
 import threading
 import time
+import traceback
 import weakref
 from array import array
 from collections import deque
@@ -3892,7 +3893,6 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Running non-recording acquisition preview...")
 
         self._camera_frame_counts = {}
-        thread = QThread(self)
         try:
             worker = PreviewWorker(
                 config,
@@ -3903,7 +3903,9 @@ class MainWindow(QMainWindow):
             )
         except Exception as error:
             self._on_preview_failed(str(error))
+            self._abandon_operation()
             return
+        thread = QThread(self)
         self._progress_duration_s = worker.duration_s
         self._preview_started_config = config
         worker.moveToThread(thread)
@@ -3969,13 +3971,18 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(arming)
 
         self._camera_frame_counts = {}
+        try:
+            worker = AcquisitionWorker(
+                config,
+                config.recording_limit_s,
+                self._rig_factory,
+                preparation_events=self._preparation_events(),
+            )
+        except Exception:
+            self._on_failed(traceback.format_exc())
+            self._abandon_operation()
+            return
         thread = QThread(self)
-        worker = AcquisitionWorker(
-            config,
-            config.recording_limit_s,
-            self._rig_factory,
-            preparation_events=self._preparation_events(),
-        )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_display_ready)
@@ -4122,12 +4129,13 @@ class MainWindow(QMainWindow):
             f"Live view - nothing is recorded; it stops by itself after "
             f"{LIVE_VIEW_LIMIT_S / 60:g} minutes"
         )
-        thread = QThread(self)
         try:
             worker = LiveViewWorker(config, self._rig_factory, duration_s=duration_s)
         except Exception as error:
             self._on_live_failed(str(error))
+            self._abandon_operation()
             return
+        thread = QThread(self)
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.frame.connect(self._on_display_ready)
@@ -5354,6 +5362,17 @@ class MainWindow(QMainWindow):
         )
         message.setDetailedText(traceback_text)
         message.exec()
+
+    def _abandon_operation(self) -> None:
+        """Undo an operation whose worker could not even be built; no thread ever ran.
+
+        Before 0.4.74 the window stayed marked as previewing or recording, with an
+        unstarted thread parented to it.
+        """
+
+        self._operation_kind = None
+        self._operation_uses_leds = False
+        self._set_busy_controls(False)
 
     def _on_thread_finished(self) -> None:
         if self._stop_overdue_timer.isActive() or self._stop_watchdog.armed:

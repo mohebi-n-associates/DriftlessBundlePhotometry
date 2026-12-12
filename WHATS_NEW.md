@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.74 - 2026-12-11
+
+### Fixed
+
+- If a preview, live view, or recording cannot even be set up (its worker fails to
+  build), the window no longer stays marked as busy, with an unused thread attached.
+  A recording that fails this way now shows the failure instead of leaving
+  "STARTING..." on screen.
+
 ## 0.4.73 - 2026-12-11
 
 ### Fixed

@@ -2726,3 +2726,29 @@ def test_a_cancelled_led_power_measurement_turns_the_warm_up_clock_off(
 
     assert not window._warmup.leds_are_on
     assert window.power_label.text() == "Measurement cancelled"
+
+
+@pytest.mark.parametrize("operation", ["preview", "live"])
+def test_a_worker_that_cannot_be_built_leaves_no_operation_behind(
+    qtbot, tmp_path: Path, monkeypatch, operation: str
+) -> None:
+    from PySide6.QtCore import QThread
+
+    from driftless_photometry.gui import main_window as module
+
+    def broken(*args, **kwargs):
+        raise ValueError("worker could not be built")
+
+    monkeypatch.setattr(module, "PreviewWorker", broken)
+    monkeypatch.setattr(module, "LiveViewWorker", broken)
+    monkeypatch.setattr(module.MainWindow, "_show_failure", lambda *args: None)
+    window = MainWindow(output_directory=tmp_path, default_fibers=1)
+    qtbot.addWidget(window)
+    threads = len(window.findChildren(QThread))
+
+    window.start_preview() if operation == "preview" else window.start_live_view()
+
+    assert window._operation_kind is None
+    assert window._thread is None
+    assert len(window.findChildren(QThread)) == threads
+    assert window.preview_button.isEnabled()
