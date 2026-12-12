@@ -2699,3 +2699,30 @@ def test_gui_refuses_a_blank_or_relative_output_folder(qtbot, tmp_path: Path, te
 
     window.output_edit.setText(f"  {tmp_path}  ")
     assert window._build_config().output_directory == tmp_path
+
+
+def test_a_cancelled_led_power_measurement_turns_the_warm_up_clock_off(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    class Meter:
+        def close(self):
+            pass
+
+    def measurer(config, meter):
+        raise InterruptedError("Task stopped by the operator")
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes)
+    window = MainWindow(
+        output_directory=tmp_path,
+        default_fibers=1,
+        power_meter_factory=Meter,
+        power_measurer=measurer,
+    )
+    qtbot.addWidget(window)
+    window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
+
+    window.start_power_measurement()
+    qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
+
+    assert not window._warmup.leds_are_on
+    assert window.power_label.text() == "Measurement cancelled"

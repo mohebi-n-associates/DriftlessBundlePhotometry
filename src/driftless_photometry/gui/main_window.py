@@ -1468,7 +1468,7 @@ class MainWindow(QMainWindow):
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.finished.connect(self._on_power_measured)
-        worker.cancelled.connect(self.statusBar().showMessage)
+        worker.cancelled.connect(self._on_power_measurement_cancelled)
         worker.cancelled.connect(thread.quit)
         worker.failed.connect(self._on_power_measurement_failed)
         worker.finished.connect(thread.quit)
@@ -1495,6 +1495,13 @@ class MainWindow(QMainWindow):
             + "\nContinuous power at the fiber tip; interleaved recordings average less."
         )
         self.statusBar().showMessage("LED power measured; every LED is off again")
+
+    def _on_power_measurement_cancelled(self, reason: str) -> None:
+        # The measurement switches every LED off as it stops; before 0.4.73 a cancel
+        # left warm-up credit growing and the label saying "Measuring…".
+        self._warmup.leds_off()
+        self.power_label.setText("Measurement cancelled")
+        self.statusBar().showMessage(f"LED power measurement cancelled: {reason}")
 
     def _on_power_measurement_failed(self, traceback_text: str) -> None:
         self._log_failure("Power measurement failed", traceback_text)
