@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.73 - 2026-12-11
+
+### Fixed
+
+- Cancelling an LED power measurement now stops the LED warm-up clock and says the
+  measurement was cancelled. Before, the warm-up clock kept counting as if the LEDs
+  were on, which could skip the warm-up prompt, and the label stayed "Measuring…".
+
 ## 0.4.72 - 2026-12-11
 
 ### Fixed
