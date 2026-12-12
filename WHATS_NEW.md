@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.70 - 2026-12-11
+
+### Fixed
+
+- RWD: an input set to record only rising (or only falling) edges no longer drops the
+  other edges without a trace. Each such recording gets an `rwd_ttl_edges_not_selected`
+  event counting them per input.
+
 ## 0.4.69 - 2026-12-11
 
 ### Fixed

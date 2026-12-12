@@ -154,6 +154,10 @@ def test_rwd_rig_places_ttl_edges_on_the_trigger_grid(tmp_path: Path) -> None:
     events = {event.event: event.detail for event in events_of(packets)}
     assert "rwd_ttl_clock_aligned" in events
     assert events["rwd_ttl_edges_not_configured"].startswith("1 edge")
+    # Input 2 records rising edges only; its falling edge is counted, not silently lost.
+    assert events["rwd_ttl_edges_not_selected"] == (
+        "input 2 (cue) is set to record rising edges only; its 1 falling edge(s) were not recorded"
+    )
 
 
 def test_rwd_rig_restarts_after_a_missed_exposure_and_marks_the_span(tmp_path: Path) -> None:

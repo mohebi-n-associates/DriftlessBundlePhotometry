@@ -290,7 +290,9 @@ recording, and anchors on the nearest frames at any distance. Board-to-host cloc
 drift then adds to the offset error in proportion to that distance, and the
 `rwd_ttl_clock_aligned` event says how far away the frames were. Before 0.4.10 such
 edges were dropped. Edges on lines with no configured input are
-counted in a `rwd_ttl_edges_not_configured` event. A malformed controller frame
+counted in a `rwd_ttl_edges_not_configured` event, and edges of the polarity an input
+is set not to record in a `rwd_ttl_edges_not_selected` event (from 0.4.70). A
+malformed controller frame
 records an invalid span, because it may have been a lost edge.
 
 **Start conditions.** A recording can start after a delay or on a TTL input edge
