@@ -65,3 +65,51 @@ def test_an_unwritable_log_folder_disables_the_watchdog_without_failing(tmp_path
     dog = StopWatchdog(blocker)
     assert dog.arm("recording", 30) is None
     assert not dog.armed
+
+
+def test_rearming_within_a_second_never_touches_a_kept_dump(tmp_path: Path) -> None:
+    dog = watchdog(tmp_path)  # a frozen clock: every arm happens in the same second
+    kept = dog.arm("recording", 30)
+    assert dog.disarm(keep=True) == kept
+    kept_text = kept.read_text(encoding="utf-8")
+
+    fresh = dog.arm("recording", 30)
+    dog.disarm(keep=False)
+
+    assert fresh != kept and not fresh.exists()
+    assert kept.read_text(encoding="utf-8") == kept_text  # neither appended to nor deleted
+
+
+def test_only_the_newest_dumps_are_kept(tmp_path: Path) -> None:
+    import os
+
+    from driftless_photometry.gui.stop_watchdog import KEEP_DUMPS
+
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    for index in range(KEEP_DUMPS + 5):
+        old = logs / f"stop-watchdog-20260101-0000{index:02d}.txt"
+        old.write_text("old", encoding="utf-8")
+        os.utime(old, (1_000_000 + index, 1_000_000 + index))
+    (logs / "dbf-errors.log").write_text("kept", encoding="utf-8")
+
+    path = watchdog(tmp_path).arm("recording", 30)
+
+    dumps = sorted(logs.glob("stop-watchdog-*.txt"))
+    assert len(dumps) == KEEP_DUMPS and path in dumps
+    assert not (logs / "stop-watchdog-20260101-000000.txt").exists()  # the oldest went
+    assert (logs / "dbf-errors.log").exists()
+
+
+def test_saving_watch_names_what_it_waits_for(tmp_path: Path) -> None:
+    dog = watchdog(tmp_path)
+    path = dog.arm(
+        "saving",
+        900,
+        headline="Saving: Writing partial NWB for fiber-1.",
+        waiting_for="saving had made no further progress",
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "Saving: Writing partial NWB for fiber-1." in text
+    assert "If saving had made no further progress after 900 s" in text
+    dog.disarm(keep=False)

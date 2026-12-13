@@ -2530,8 +2530,57 @@ def test_gui_stop_arms_the_watchdog_once_and_saving_disarms_it(qtbot, tmp_path: 
     assert str(spool) in dump.read_text(encoding="utf-8")
     assert window._stop_overdue_timer.isActive()
     window._on_state("draining")
-    assert not window._stop_watchdog.armed and not dump.exists()
+    # The stop reached saving, and saving is watched in turn: its own dump file (which
+    # may reuse the stop's deleted name), re-armed at each step until it completes.
+    saving = window._stop_watchdog.path
+    assert window._stop_watchdog.armed and saving is not None
+    text = saving.read_text(encoding="utf-8")
+    assert "Saving: started." in text and "Stop of recording" not in text
+    window._on_finalization_progress(
+        FinalizationProgress(FinalizationStage.WRITING, 0, 2, fiber_id="fiber-1")
+    )
+    step = window._stop_watchdog.path
+    text = step.read_text(encoding="utf-8")
+    assert "Writing partial NWB for fiber-1" in text and "Saving: started." not in text
+    assert len(list(step.parent.glob("stop-watchdog-*.txt"))) == 1
+    window._on_finalization_progress(FinalizationProgress(FinalizationStage.COMPLETE, 2, 2))
+    assert not window._stop_watchdog.armed and not step.exists()
     assert not window._stop_overdue_timer.isActive()
+
+
+def test_gui_watchdog_arms_when_a_run_reaches_its_time_limit(qtbot, tmp_path: Path) -> None:
+    window, _worker, _spool = _stopping_window(qtbot, tmp_path)
+    window._progress_duration_s = 600.0
+
+    window._watch_time_limit(30.0)
+    assert not window._stop_watchdog.armed
+    window._watch_time_limit(599.5)
+
+    dump = window._stop_watchdog.path
+    assert window._stop_watchdog.armed and window._stop_overdue_timer.isActive()
+    assert "The recording reached its time limit." in dump.read_text(encoding="utf-8")
+    window.stop_recording()  # a Stop during that stop does not restart the timer
+    assert window._stop_watchdog.path == dump
+    window._stop_reached_saving()
+
+
+def test_gui_saving_without_progress_is_reported_without_the_led_warning(
+    qtbot, tmp_path: Path
+) -> None:
+    window, _worker, spool = _stopping_window(qtbot, tmp_path)
+    window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
+    window._on_state("draining")
+
+    window._on_stop_overdue()
+
+    message = window.live_status.text()
+    assert "Saving has made no progress for 15 minutes" in message
+    assert "power switch" not in message  # the LEDs were off before saving began
+    assert str(spool) in message
+    dump = window._stop_watchdog.path
+    assert dump is not None and dump.exists() and str(dump) in message
+    window._thread = None
+    window._on_thread_finished()
 
 
 def test_gui_overdue_rwd_stop_says_to_use_the_power_switch(qtbot, tmp_path: Path) -> None:

@@ -148,7 +148,7 @@ from .plot_interaction import (
 from .preferences import CHECK_UPDATES_AT_STARTUP, load_preference, save_preference
 from .rwd_panel import RWDHardwarePanel
 from .slots import button_slot, slot
-from .stop_watchdog import STOP_WATCHDOG_S, StopWatchdog
+from .stop_watchdog import SAVING_WATCHDOG_S, STOP_WATCHDOG_S, StopWatchdog
 from .theme import PLOT_COLORS, load_theme, save_theme, stylesheet
 from .timing_diagram import TimingDiagram
 from .timing_diagram import plan_for as timing_plan_for
@@ -484,10 +484,11 @@ class MainWindow(QMainWindow):
         # A stop that never reaches saving gets a thread dump and a recovery message.
         self._stop_watchdog = StopWatchdog(settings_root() / "logs")
         self._stop_pending = False
+        # What the armed watchdog waits for: "stop" (to reach saving) or "saving" (its
+        # next step of progress); None while it is not armed.
+        self._watch_phase: str | None = None
         self._stop_overdue_timer = QTimer(self)
         self._stop_overdue_timer.setSingleShot(True)
-        # Fire just after faulthandler's dump so the message can name a complete file.
-        self._stop_overdue_timer.setInterval(int(STOP_WATCHDOG_S * 1000) + 1500)
         self._stop_overdue_timer.timeout.connect(self._on_stop_overdue)
         self._preview_signature: str | None = None
         self._pending_preview_signature: str | None = None
@@ -4130,10 +4131,8 @@ class MainWindow(QMainWindow):
                 # Repeated requests (for example closing the window while stopping)
                 # must not restart the timer.
                 self._stop_pending = True
-                spool = self._recovery_spool()
-                detail = f"Recording spool: {spool}" if spool is not None else ""
-                self._stop_watchdog.arm(operation, STOP_WATCHDOG_S, detail=detail)
-                self._stop_overdue_timer.start()
+                if self._watch_phase is None:
+                    self._watch_stop(operation)
 
     def _recovery_spool(self) -> Path | None:
         try:
@@ -4142,24 +4141,74 @@ class MainWindow(QMainWindow):
             return None
         return path if path is not None and path.exists() else None
 
+    def _watch_stop(self, operation: str, *, headline: str | None = None) -> None:
+        """Arm the watchdog for a stop, the operator's or a time limit's."""
+
+        spool = self._recovery_spool()
+        self._watch_phase = "stop"
+        self._stop_watchdog.arm(
+            operation,
+            STOP_WATCHDOG_S,
+            detail=f"Recording spool: {spool}" if spool is not None else "",
+            headline=headline,
+        )
+        # Fire just after faulthandler's dump so the message can name a complete file.
+        self._stop_overdue_timer.setInterval(int(STOP_WATCHDOG_S * 1000) + 1500)
+        self._stop_overdue_timer.start()
+
+    def _watch_time_limit(self, timestamp_s: float) -> None:
+        """Arm the watchdog as a preview or recording reaches its time limit.
+
+        The run then stops by itself, and a hang in that stop needs the same diagnosis
+        as one after the operator's Stop. Before 0.4.90 only the operator's Stop armed it.
+        """
+
+        if self._watch_phase is not None or timestamp_s < self._progress_duration_s - 1.0:
+            return
+        operation = "preview" if self._operation_kind == "preview" else "recording"
+        self._watch_stop(operation, headline=f"The {operation} reached its time limit.")
+
+    def _watch_saving(self, step: str) -> None:
+        """Arm (or re-arm, at each step of progress) the watchdog for saving."""
+
+        spool = self._recovery_spool()
+        self._watch_phase = "saving"
+        self._stop_watchdog.arm(
+            "saving",
+            SAVING_WATCHDOG_S,
+            detail=f"Recording spool: {spool}" if spool is not None else "",
+            headline=f"Saving: {step}.",
+            waiting_for="saving had made no further progress",
+        )
+        self._stop_overdue_timer.setInterval(int(SAVING_WATCHDOG_S * 1000) + 1500)
+        self._stop_overdue_timer.start()
+
     def _stop_reached_saving(self) -> None:
-        """The stop finished its hardware part; no dump or warning is needed."""
+        """The stop (or saving) finished its part; no dump or warning is needed."""
 
         self._stop_overdue_timer.stop()
         self._stop_watchdog.disarm(keep=False)
+        self._watch_phase = None
 
     def _on_stop_overdue(self) -> None:
-        if self._worker is None or not self._stop_pending:
+        phase, self._watch_phase = self._watch_phase, None
+        if self._worker is None or phase is None:
             return
         dump = self._stop_watchdog.disarm(keep=True)
         spool = self._recovery_spool()
         config = self._active_config
-        rwd = (
-            isinstance(config.source, RWDSourceConfig)
-            if config is not None
-            else self._is_rwd_mode()
-        )
-        parts = [f"Stopping has taken over {STOP_WATCHDOG_S:g} s without starting to save."]
+        if phase != "stop":
+            rwd = False  # saving runs after the LEDs were switched off
+        elif config is not None:
+            rwd = isinstance(config.source, RWDSourceConfig)
+        else:
+            rwd = self._is_rwd_mode()
+        parts = [
+            f"Stopping has taken over {STOP_WATCHDOG_S:g} s without starting to save."
+            if phase == "stop"
+            else f"Saving has made no progress for {SAVING_WATCHDOG_S / 60:g} minutes. "
+            "It may still finish: leave DBF running for now."
+        ]
         if rwd:
             # The RWD board has no watchdog: if DBF is ended before it sends the off
             # sequence, the LEDs stay on, possibly into an animal, until switched off.
@@ -4771,6 +4820,7 @@ class MainWindow(QMainWindow):
             sample.values,
             sample.saturation_fractions,
         )
+        self._watch_time_limit(sample.timestamp_s)
         fraction = min(1.0, (sample.timestamp_s + 1 / 30) / self._progress_duration_s)
         open_ended = self._operation_kind == "preview" or (
             self._operation_kind == "recording" and self._active_config.recording.stop != "duration"
@@ -4914,6 +4964,7 @@ class MainWindow(QMainWindow):
             self._set_system_status("RECORDING", "recording")
         elif state == "draining":
             self._stop_reached_saving()
+            self._watch_saving("started")
             self._set_system_status("SAVING…", "saving")
             self.live_status.setText("Finalizing and validating NWB…")
             self.statusBar().showMessage("Finalizing and validating NWB…")
@@ -4929,6 +4980,10 @@ class MainWindow(QMainWindow):
         message = stage_labels[progress.stage]
         if progress.fiber_id is not None:
             message += f" for {progress.fiber_id}"
+        if progress.stage == FinalizationStage.COMPLETE:
+            self._stop_reached_saving()
+        elif self._worker is not None:
+            self._watch_saving(message)
         message += (
             f" ({progress.completed_roi_files}/{progress.total_roi_files} ROI files complete)"
         )
