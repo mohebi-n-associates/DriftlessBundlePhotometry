@@ -178,6 +178,7 @@ from .worker import (
     PreviewWorker,
     RigFactory,
     default_rig_factory,
+    start_worker_thread,
 )
 
 _TRACE_PEN_WIDTH = 1.0
@@ -1263,16 +1264,17 @@ class MainWindow(QMainWindow):
         for label in self.device_labels.values():
             label.setText(label.text().split(":")[0] + ": checking…")
             self._set_device_state(label, "unknown")
-        thread = QThread(self)
         worker = DeviceCheckWorker(config, self._device_checker)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_devices_checked)
-        worker.failed.connect(self._on_device_check_failed)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._on_device_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.finished, self._on_devices_checked),
+                (worker.failed, self._on_device_check_failed),
+            ),
+            ends=(worker.finished, worker.failed),
+            finished=self._on_device_thread_finished,
+        )
         self._device_thread = thread
         self._device_worker = worker
         self._set_busy_controls(False)
@@ -1427,18 +1429,18 @@ class MainWindow(QMainWindow):
             }
         )
         config = config.model_copy(update={"source": source})
-        thread = QThread(self)
         worker = BoardTaskWorker(lambda: worker.call(self._output_tester, config, port))
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_output_tested)
-        worker.cancelled.connect(self.statusBar().showMessage)
-        worker.cancelled.connect(thread.quit)
-        worker.failed.connect(self._on_output_test_failed)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._on_device_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.finished, self._on_output_tested),
+                (worker.cancelled, self.statusBar().showMessage),
+                (worker.failed, self._on_output_test_failed),
+            ),
+            ends=(worker.finished, worker.cancelled, worker.failed),
+            finished=self._on_device_thread_finished,
+        )
         self._device_thread = thread
         self._device_worker = worker
         self._set_busy_controls(False)
@@ -1475,18 +1477,18 @@ class MainWindow(QMainWindow):
             finally:
                 meter.close()
 
-        thread = QThread(self)
         worker = BoardTaskWorker(measure)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_power_measured)
-        worker.cancelled.connect(self._on_power_measurement_cancelled)
-        worker.cancelled.connect(thread.quit)
-        worker.failed.connect(self._on_power_measurement_failed)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._on_device_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.finished, self._on_power_measured),
+                (worker.cancelled, self._on_power_measurement_cancelled),
+                (worker.failed, self._on_power_measurement_failed),
+            ),
+            ends=(worker.finished, worker.cancelled, worker.failed),
+            finished=self._on_device_thread_finished,
+        )
         self._device_thread = thread
         self._device_worker = worker
         self._set_busy_controls(False)
@@ -3958,18 +3960,19 @@ class MainWindow(QMainWindow):
             self._on_preview_failed(str(error))
             self._abandon_operation()
             return
-        thread = QThread(self)
         self._progress_duration_s = worker.duration_s
         self._preview_started_config = config
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_display_ready)
-        worker.completed.connect(self._on_preview_completed)
-        worker.failed.connect(self._on_preview_failed)
-        worker.completed.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._on_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.progress, self._on_display_ready),
+                (worker.completed, self._on_preview_completed),
+                (worker.failed, self._on_preview_failed),
+            ),
+            ends=(worker.completed, worker.failed),
+            finished=self._on_thread_finished,
+        )
         self._thread = thread
         self._worker = worker
         self._set_busy_controls(True)
@@ -4035,20 +4038,20 @@ class MainWindow(QMainWindow):
             self._on_failed(traceback.format_exc())
             self._abandon_operation()
             return
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_display_ready)
-        worker.finalization_progress.connect(self._on_finalization_progress)
-        worker.state_changed.connect(self._on_state)
-        worker.completed.connect(self._on_completed)
-        worker.failed.connect(self._on_failed)
-        worker.cancelled.connect(self._on_cancelled)
-        worker.completed.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        worker.cancelled.connect(thread.quit)
-        thread.finished.connect(self._on_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.progress, self._on_display_ready),
+                (worker.finalization_progress, self._on_finalization_progress),
+                (worker.state_changed, self._on_state),
+                (worker.completed, self._on_completed),
+                (worker.failed, self._on_failed),
+                (worker.cancelled, self._on_cancelled),
+            ),
+            ends=(worker.completed, worker.failed, worker.cancelled),
+            finished=self._on_thread_finished,
+        )
         self._thread = thread
         self._worker = worker
         self._progress_duration_s = config.recording_limit_s
@@ -4188,16 +4191,17 @@ class MainWindow(QMainWindow):
             self._on_live_failed(str(error))
             self._abandon_operation()
             return
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.frame.connect(self._on_display_ready)
-        worker.completed.connect(self._on_live_completed)
-        worker.failed.connect(self._on_live_failed)
-        worker.completed.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._on_thread_finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=(
+                (worker.frame, self._on_display_ready),
+                (worker.completed, self._on_live_completed),
+                (worker.failed, self._on_live_failed),
+            ),
+            ends=(worker.completed, worker.failed),
+            finished=self._on_thread_finished,
+        )
         self._thread = thread
         self._worker = worker
         self._set_busy_controls(True)

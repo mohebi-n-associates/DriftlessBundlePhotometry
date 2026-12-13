@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -28,7 +28,7 @@ from driftless_photometry.storage.recovery import (
 )
 
 from .error_log import log_failure
-from .worker import BoardTaskWorker
+from .worker import BoardTaskWorker, start_worker_thread
 
 
 def inspect_recovery_folder(root: Path) -> list[tuple[Path, SpoolInspection | None, str]]:
@@ -97,16 +97,14 @@ class RecoveryDialog(QDialog):
         self.browse.setEnabled(False)
         self.recover.setEnabled(False)
         self.keep.setEnabled(False)
-        thread = QThread(self)
         worker = BoardTaskWorker(task)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(completed)
-        worker.failed.connect(self._failed)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(self._finished)
-        thread.finished.connect(thread.deleteLater)
+        thread = start_worker_thread(
+            self,
+            worker,
+            results=((worker.finished, completed), (worker.failed, self._failed)),
+            ends=(worker.finished, worker.failed),
+            finished=self._finished,
+        )
         self._thread, self._worker = thread, worker
         thread.start()
 

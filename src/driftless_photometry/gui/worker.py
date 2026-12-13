@@ -5,10 +5,10 @@ from __future__ import annotations
 import inspect
 import threading
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from PySide6.QtCore import QCoreApplication, QObject, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QThread, Signal, SignalInstance, Slot
 
 from driftless_photometry.acquisition import (
     AcquisitionCancelled,
@@ -52,7 +52,54 @@ def hand_back_to_gui_thread(worker: QObject) -> None:
         worker.moveToThread(app.thread())
 
 
-class AcquisitionWorker(QObject):
+def start_worker_thread(
+    parent: QObject,
+    worker: ThreadWorker,
+    *,
+    results: Iterable[tuple[SignalInstance, Callable[..., object]]],
+    ends: Iterable[SignalInstance],
+    finished: Callable[[], object],
+) -> QThread:
+    """Give ``worker`` its own QThread, wired the one way every DBF worker is wired.
+
+    Each ``results`` signal is connected to its handler before any ``ends`` signal is
+    connected to ``thread.quit``, so the GUI thread handles a worker's result before it
+    learns that the thread has finished. ``finished`` runs on the GUI thread once the
+    thread has stopped, and the thread then deletes itself. The thread is returned
+    unstarted: the caller records it as its running operation, then starts it.
+    """
+
+    thread = QThread(parent)
+    worker.moveToThread(thread)
+    thread.started.connect(worker.run)
+    for signal, handler in results:
+        signal.connect(handler)
+    for signal in ends:
+        signal.connect(thread.quit)
+    thread.finished.connect(finished)
+    thread.finished.connect(thread.deleteLater)
+    return thread
+
+
+class ThreadWorker(QObject):
+    """A worker that runs once in its own QThread and then returns to the GUI thread.
+
+    Subclasses do their work in ``_work`` and report every outcome through signals;
+    ``_work`` must not raise.
+    """
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            self._work()
+        finally:
+            hand_back_to_gui_thread(self)
+
+    def _work(self) -> None:
+        raise NotImplementedError
+
+
+class AcquisitionWorker(ThreadWorker):
     progress = Signal(object)
     finalization_progress = Signal(object)
     state_changed = Signal(str)
@@ -74,13 +121,6 @@ class AcquisitionWorker(QObject):
         self._engine = AcquisitionEngine()
         self._rig_factory = rig_factory
         self.display_mailbox = DisplayMailbox(config)
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self._work()
-        finally:
-            hand_back_to_gui_thread(self)
 
     def _work(self) -> None:
         try:
@@ -195,7 +235,27 @@ class _WorkerOwnedSource:
             method(*args)
 
 
-class PreviewWorker(QObject):
+class _StreamingWorker(ThreadWorker):
+    """A preview or live view: it owns its rig, and takes stop and LED-power requests."""
+
+    def __init__(self, config: SessionConfig, rig_factory: RigFactory) -> None:
+        super().__init__()
+        self._config = config
+        self.display_mailbox = DisplayMailbox(config)
+        self._source = _WorkerOwnedSource(config, rig_factory)
+        self._stop_requested = threading.Event()
+
+    def request_stop(self) -> None:
+        """Thread-safe stop request."""
+
+        self._stop_requested.set()
+        self._source.stop()
+
+    def request_led_power(self, wavelength, percent: float) -> None:
+        self._source.request("request_led_power", wavelength, percent)
+
+
+class PreviewWorker(_StreamingWorker):
     """Run the non-recording acquisition preflight off the GUI thread."""
 
     progress = Signal(object)
@@ -210,20 +270,9 @@ class PreviewWorker(QObject):
         duration_s: float | None = None,
         allow_power_changes: bool = False,
     ) -> None:
-        super().__init__()
-        self._config = config
+        super().__init__(config, rig_factory)
         self.duration_s = preview_duration_s(config) if duration_s is None else duration_s
         self._allow_power_changes = allow_power_changes
-        self.display_mailbox = DisplayMailbox(config)
-        self._source = _WorkerOwnedSource(config, rig_factory)
-        self._stop_requested = threading.Event()
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self._work()
-        finally:
-            hand_back_to_gui_thread(self)
 
     def _work(self) -> None:
         try:
@@ -244,17 +293,8 @@ class PreviewWorker(QObject):
         if self.display_mailbox.publish(progress):
             self.progress.emit(None)
 
-    def request_stop(self) -> None:
-        """Thread-safe preview stop request."""
 
-        self._stop_requested.set()
-        self._source.stop()
-
-    def request_led_power(self, wavelength, percent: float) -> None:
-        self._source.request("request_led_power", wavelength, percent)
-
-
-class LiveViewWorker(QObject):
+class LiveViewWorker(_StreamingWorker):
     """Stream camera frames for focusing and ROI placement; records nothing."""
 
     frame = Signal(object)
@@ -267,19 +307,8 @@ class LiveViewWorker(QObject):
         rig_factory: RigFactory = default_rig_factory,
         duration_s: float | None = None,
     ) -> None:
-        super().__init__()
-        self._config = config
+        super().__init__(config, rig_factory)
         self._duration_s = duration_s
-        self.display_mailbox = DisplayMailbox(config)
-        self._source = _WorkerOwnedSource(config, rig_factory)
-        self._stop_requested = threading.Event()
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self._work()
-        finally:
-            hand_back_to_gui_thread(self)
 
     def _work(self) -> None:
         try:
@@ -300,22 +329,13 @@ class LiveViewWorker(QObject):
         if self.display_mailbox.publish(frame):
             self.frame.emit(None)
 
-    def request_stop(self) -> None:
-        """Thread-safe live-view stop request."""
-
-        self._stop_requested.set()
-        self._source.stop()
-
-    def request_led_power(self, wavelength, percent: float) -> None:
-        self._source.request("request_led_power", wavelength, percent)
-
     def request_gain(self, gain_db: float, camera: int | None = None) -> None:
         """Change a camera's gain (or both) while streaming, if the source supports it."""
 
         self._source.request("request_gain", gain_db, camera)
 
 
-class DeviceCheckWorker(QObject):
+class DeviceCheckWorker(ThreadWorker):
     """Check the RWD controller and cameras off the GUI thread; no LED is switched on."""
 
     finished = Signal(object)
@@ -326,13 +346,6 @@ class DeviceCheckWorker(QObject):
         self._config = config
         self._checker = checker
 
-    @Slot()
-    def run(self) -> None:
-        try:
-            self._work()
-        finally:
-            hand_back_to_gui_thread(self)
-
     def _work(self) -> None:
         try:
             report = self._checker(self._config)
@@ -342,7 +355,7 @@ class DeviceCheckWorker(QObject):
             self.finished.emit(report)
 
 
-class BoardTaskWorker(QObject):
+class BoardTaskWorker(ThreadWorker):
     """Run one short controller task off the GUI thread, such as an output test."""
 
     finished = Signal(object)
@@ -367,13 +380,6 @@ class BoardTaskWorker(QObject):
         if self._stop.is_set():
             raise InterruptedError("Task stopped before it started")
         return function(*args, **kwargs)
-
-    @Slot()
-    def run(self) -> None:
-        try:
-            self._work()
-        finally:
-            hand_back_to_gui_thread(self)
 
     def _work(self) -> None:
         try:

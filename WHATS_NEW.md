@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.84 - 2026-12-13
+
+### Changed
+
+- Every background task (preview, live view, recording, device check, LED power
+  measurement, output test, and recovery) now starts its thread through one helper, and
+  every worker shares one base class. The seven copies of the wiring could drift apart;
+  now a result is always handled before the window learns that the thread has ended.
+  Nothing changes for the operator. First step of splitting the main window (audit G8).
+
 ## 0.4.83 - 2026-12-11
 
 ### Changed
