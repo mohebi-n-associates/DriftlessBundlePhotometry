@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.90 - 2026-12-13
+
+### Fixed
+
+- The stop watchdog now covers every stop, not only the operator's. It is armed when a
+  preview or recording reaches its time limit and stops by itself, and through saving,
+  re-armed at each step. Saving that makes no progress for 15 minutes is dumped and
+  reported ("Saving has made no progress for 15 minutes"), without the LED warning,
+  since the LEDs are already off.
+- Re-arming within the same second no longer appends to, and later deletes, a dump
+  kept from an earlier overdue stop. Each dump has its own name, and only the newest 20
+  are kept (audit G-L8).
+
 ## 0.4.89 - 2026-12-13
 
 ### Fixed
