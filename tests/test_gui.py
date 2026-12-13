@@ -39,7 +39,7 @@ def run_preview_until_checked(window, qtbot, *, timeout: int = 15_000) -> None:
     window.start_preview()
     wanted = 2 * len(window._build_config().enabled_channels) + 2
     qtbot.waitUntil(
-        lambda: sum(window._camera_frame_counts.values()) >= wanted or window._thread is None,
+        lambda: sum(window._camera_images_shown.values()) >= wanted or window._thread is None,
         timeout=timeout,
     )
     window.stop_recording()
@@ -59,7 +59,7 @@ def test_gui_runs_simulator_without_blocking_and_writes_nwb(qtbot, tmp_path: Pat
     assert window.preview_button.isEnabled()
     qtbot.mouseClick(window.preview_button, Qt.MouseButton.LeftButton)
     assert not window.preview_button.isEnabled() and window.stop_button.isEnabled()
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 8, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: sum(window._camera_images_shown.values()) >= 8, timeout=WAIT_MS)
     qtbot.mouseClick(window.stop_button, Qt.MouseButton.LeftButton)
     qtbot.waitUntil(
         lambda: (
@@ -1445,7 +1445,7 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
     slider = window.channel_voltages[Wavelength.GREEN_470]
 
     window.start_preview()
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= 10, timeout=WAIT_MS)
+    qtbot.waitUntil(lambda: sum(window._camera_images_shown.values()) >= 10, timeout=WAIT_MS)
     assert window._thread is not None  # still running: no fixed length
     assert slider.isEnabled() and not window.channel_checks[Wavelength.GREEN_470].isEnabled()
     slider.setValue(200)  # 20 %
@@ -1458,8 +1458,8 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
         lambda: any(run.led_value[RWDLed.LED_470] == 2000 for run in benches[-1].board.runs),
         timeout=WAIT_MS,
     )
-    seen = sum(window._camera_frame_counts.values())
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=WAIT_MS)
+    seen = sum(window._camera_images_shown.values())
+    qtbot.waitUntil(lambda: sum(window._camera_images_shown.values()) >= seen + 6, timeout=WAIT_MS)
     # Dragging follows the slider live (throttled) and sends once more on release; the
     # board keeps one LED cycle, so nothing restarts.
     runs = len(benches[-1].board.runs)
@@ -1472,8 +1472,8 @@ def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_p
         lambda: benches[-1].board.state.led_value[RWDLed.LED_470] == 3000, timeout=WAIT_MS
     )
     assert len(benches[-1].board.runs) == runs
-    seen = sum(window._camera_frame_counts.values())
-    qtbot.waitUntil(lambda: sum(window._camera_frame_counts.values()) >= seen + 6, timeout=WAIT_MS)
+    seen = sum(window._camera_images_shown.values())
+    qtbot.waitUntil(lambda: sum(window._camera_images_shown.values()) >= seen + 6, timeout=WAIT_MS)
     window.stop_recording()
     qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
 
@@ -2214,7 +2214,7 @@ def test_gui_locks_roi_circles_while_recording_but_not_in_preview(qtbot, tmp_pat
     # Stop only once every wavelength has two frames, or the preview rightly fails.
     wanted = 2 * len(window._build_config().enabled_channels) + 2
     qtbot.waitUntil(
-        lambda: sum(window._camera_frame_counts.values()) >= wanted or window._thread is None,
+        lambda: sum(window._camera_images_shown.values()) >= wanted or window._thread is None,
         timeout=WAIT_MS,
     )
     assert window._operation_kind == "preview" and editable()
@@ -2879,3 +2879,48 @@ def test_event_marks_draw_one_labelled_line_and_batch_the_other_rows(qtbot, tmp_
         assert len(batched) <= 3  # one item per mark colour
         (spans,) = items(row, ShadedSpansItem)
         assert spans.spans == [(250.0, 252.0, "program")]
+
+
+def test_gui_invalid_settings_start_nothing_and_say_why(qtbot, tmp_path: Path, monkeypatch) -> None:
+    shown: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        staticmethod(lambda _parent, title, text: shown.append((title, text))),
+    )
+    window = MainWindow(output_directory=tmp_path, default_fibers=1)
+    qtbot.addWidget(window)
+    monkeypatch.setattr(
+        window, "_build_config", lambda: (_ for _ in ()).throw(ValueError("ROI 1 is off-image"))
+    )
+
+    for start in (window.start_preview, window.start_recording, window.start_live_view):
+        start()
+        assert window._thread is None and window._operation_kind is None
+    window._ask_bleach()
+
+    assert shown == [("Invalid configuration", "ROI 1 is off-image")] * 4
+
+
+@pytest.mark.parametrize(
+    ("kind", "enabled", "note"),
+    [
+        (None, False, None),
+        ("live", False, "SNR: preview or record"),
+        ("preview", True, "SNR after 1 min"),
+        ("recording", True, "SNR after 1 min"),
+    ],
+)
+def test_gui_snr_resets_for_each_operation(
+    qtbot, tmp_path: Path, kind: str | None, enabled: bool, note: str | None
+) -> None:
+    window = MainWindow(output_directory=tmp_path, default_fibers=1)
+    qtbot.addWidget(window)
+    assert (window._snr_enabled, window._snr_note) == (False, None)
+    window._snr_values = {0: {470: (1.0, 2.0)}}
+
+    window._operation_kind = kind
+    window._reset_snr()
+
+    assert (window._snr_enabled, window._snr_note, window._snr_values) == (enabled, note, {})
+    window._operation_kind = None

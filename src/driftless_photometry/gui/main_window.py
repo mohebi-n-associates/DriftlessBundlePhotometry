@@ -104,7 +104,7 @@ from driftless_photometry.diagnostics import FinalizationProgress, FinalizationS
 from driftless_photometry.domain import NOTE_MAX_CHARACTERS, EventMark, InvalidTimeInterval, TTLEdge
 from driftless_photometry.hardware import StartCondition
 from driftless_photometry.hardware.rwd_controller_protocol import trigger_period_s
-from driftless_photometry.live_trace import LiveTracePoint, camera_live_trace_points
+from driftless_photometry.live_trace import LiveTracePoint
 from driftless_photometry.power import KeepAwake
 from driftless_photometry.roi import extract_circular_rois, rois_for_camera
 from driftless_photometry.settings import (
@@ -527,7 +527,7 @@ class MainWindow(QMainWindow):
         self._roi_value_timer.timeout.connect(self._show_roi_values)
         self._restart_live_view = False
         self._camera_controls_ready = False
-        self._camera_frame_counts: dict[int, int] = {}
+        self._camera_images_shown: dict[int, int] = {}
         self._last_camera_images: dict[int, np.ndarray] = {}
         self._curves: dict[tuple[int, int], pg.PlotDataItem] = {}
         self._trace_times: dict[tuple[int, int], array] = {}
@@ -578,18 +578,7 @@ class MainWindow(QMainWindow):
         self._signal_monitor = SignalQualityMonitor()
         self._signal_warnings: dict[int, str] = {}
         self._signal_checked_s = -np.inf
-        # SNR needs every sample at a steady rate: preview and recording only.
-        kind = getattr(self, "_operation_kind", None)
-        self._snr_enabled = kind in {"preview", "recording"}
-        self._snr_buffers: dict[tuple[int, int], deque[tuple[float, float]]] = {}
-        self._snr_values: dict[int, dict[int, tuple[float, float]]] = {}
-        self._snr_first_s: float | None = None
-        self._snr_computed_s: float | None = None
-        self._snr_note: str | None = (
-            "SNR after 1 min" if self._snr_enabled else "SNR: preview or record"
-        )
-        if kind not in {"preview", "recording", "live"}:
-            self._snr_note = None
+        self._reset_snr()
 
         root = QWidget()
         root_layout = QVBoxLayout(root)
@@ -1254,10 +1243,8 @@ class MainWindow(QMainWindow):
     def start_device_check(self) -> None:
         if self._device_thread is not None or self._thread is not None:
             return
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         if not isinstance(config.source, RWDSourceConfig):
             return
@@ -1401,10 +1388,8 @@ class MainWindow(QMainWindow):
     def start_output_test(self, port: int) -> None:
         if self._thread is not None or self._device_thread is not None:
             return
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         if not isinstance(config.source, RWDSourceConfig):
             return
@@ -1450,10 +1435,8 @@ class MainWindow(QMainWindow):
     def start_power_measurement(self) -> None:
         if self._thread is not None or self._device_thread is not None:
             return
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         if not isinstance(config.source, RWDSourceConfig):
             return
@@ -3807,6 +3790,15 @@ class MainWindow(QMainWindow):
             )
         return tuple(rois)
 
+    def _config_or_warn(self) -> SessionConfig | None:
+        """The settings as a validated configuration, or None after telling the operator."""
+
+        try:
+            return self._build_config()
+        except Exception as error:
+            QMessageBox.critical(self, "Invalid configuration", str(error))
+            return None
+
     def _build_config(self) -> SessionConfig:
         output = _output_root(self.output_edit.text())
         profile = self._active_profile
@@ -3923,10 +3915,8 @@ class MainWindow(QMainWindow):
     def start_preview(self) -> None:
         if self._thread is not None or self._device_thread is not None:
             return
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         self.last_preview = None
         self.last_error = None
@@ -3947,7 +3937,7 @@ class MainWindow(QMainWindow):
         self._set_system_status("PREVIEW", "preview")
         self.statusBar().showMessage("Running non-recording acquisition preview...")
 
-        self._camera_frame_counts = {}
+        self._camera_images_shown = {}
         try:
             worker = PreviewWorker(
                 config,
@@ -3981,10 +3971,8 @@ class MainWindow(QMainWindow):
     def start_recording(self) -> None:
         if self._thread is not None or self._device_thread is not None:
             return
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         if self._preview_signature != self._configuration_signature(config):
             self._invalidate_preview()
@@ -4026,7 +4014,7 @@ class MainWindow(QMainWindow):
         self._set_system_status("STARTING...", "recording")
         self.statusBar().showMessage(arming)
 
-        self._camera_frame_counts = {}
+        self._camera_images_shown = {}
         try:
             worker = AcquisitionWorker(
                 config,
@@ -4068,10 +4056,8 @@ class MainWindow(QMainWindow):
             self.start_live_view()
 
     def _ask_bleach(self) -> None:
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         channels = config.enabled_channels
         dialog = BleachDialog(
@@ -4088,10 +4074,8 @@ class MainWindow(QMainWindow):
     def start_bleach(self, plan: BleachPlan) -> None:
         """Live view with every enabled LED at ``plan.percent``, stopping by itself."""
 
-        try:
-            config = self._build_config()
-        except Exception as error:
-            QMessageBox.critical(self, "Invalid configuration", str(error))
+        config = self._config_or_warn()
+        if config is None:
             return
         channels = tuple(
             channel.model_copy(update={"power_percent": plan.percent})
@@ -4160,15 +4144,13 @@ class MainWindow(QMainWindow):
         if self._thread is not None or self._device_thread is not None:
             return
         if config is None:
-            try:
-                config = self._build_config()
-            except Exception as error:
-                QMessageBox.critical(self, "Invalid configuration", str(error))
+            config = self._config_or_warn()
+            if config is None:
                 return
         self.last_error = None
         self._operation_kind = "live"
         self._operation_uses_leds = isinstance(config.source, RWDSourceConfig)
-        self._camera_frame_counts = {}
+        self._camera_images_shown = {}
         # Live view also draws the traces, from the circles as they are now, so the
         # operator can switch tabs and watch placement, gain, and power changes.
         self._prepare_trace_curves(config)
@@ -4469,23 +4451,28 @@ class MainWindow(QMainWindow):
         box.show()
         self._stop_overdue_box = box
 
-    def _prepare_trace_curves(self, config: SessionConfig) -> None:
-        self._active_config = config
-        self._signal_monitor = SignalQualityMonitor()
-        self._signal_warnings: dict[int, str] = {}
-        self._signal_checked_s = -np.inf
+    def _reset_snr(self) -> None:
+        """Start SNR afresh for the operation now starting (or for none, at startup)."""
+
+        kind = self._operation_kind
         # SNR needs every sample at a steady rate: preview and recording only.
-        kind = getattr(self, "_operation_kind", None)
         self._snr_enabled = kind in {"preview", "recording"}
         self._snr_buffers: dict[tuple[int, int], deque[tuple[float, float]]] = {}
         self._snr_values: dict[int, dict[int, tuple[float, float]]] = {}
         self._snr_first_s: float | None = None
         self._snr_computed_s: float | None = None
-        self._snr_note: str | None = (
-            "SNR after 1 min" if self._snr_enabled else "SNR: preview or record"
-        )
-        if kind not in {"preview", "recording", "live"}:
-            self._snr_note = None
+        self._snr_note: str | None = None
+        if kind in {"preview", "recording"}:
+            self._snr_note = "SNR after 1 min"
+        elif kind == "live":
+            self._snr_note = "SNR: preview or record"
+
+    def _prepare_trace_curves(self, config: SessionConfig) -> None:
+        self._active_config = config
+        self._signal_monitor = SignalQualityMonitor()
+        self._signal_warnings: dict[int, str] = {}
+        self._signal_checked_s = -np.inf
+        self._reset_snr()
         self._event_marks_shown = []
         self._event_graphics = []
         self._event_line_items: dict[tuple[int, str], VerticalLinesItem] = {}
@@ -5171,12 +5158,12 @@ class MainWindow(QMainWindow):
             if isinstance(progress, LiveFrame):
                 self._on_live_frame(progress)
             else:
-                self._on_progress(progress, append_samples=False)
+                self._show_camera_progress(progress)
 
-    def _on_progress(self, progress: AcquisitionProgress, *, append_samples: bool = True) -> None:
+    def _show_camera_progress(self, progress: AcquisitionProgress) -> None:
+        """Show one preview or recording camera image; its samples arrive separately."""
+
         self._leds_lit()
-        if append_samples and progress.event_marks:
-            self._show_event_marks(progress.event_marks)
         sample = progress.sample
         wavelength = int(sample.wavelength_nm)
         self.wavelength_image_items[sample.wavelength_nm].setImage(
@@ -5189,10 +5176,8 @@ class MainWindow(QMainWindow):
         )
         if self._active_config is None:
             raise RuntimeError("camera progress arrived without an active configuration")
-        if append_samples:
-            self._append_live_trace_points(camera_live_trace_points(self._active_config, progress))
-        camera_count = self._camera_frame_counts.get(progress.camera_index, 0) + 1
-        self._camera_frame_counts[progress.camera_index] = camera_count
+        camera_count = self._camera_images_shown.get(progress.camera_index, 0) + 1
+        self._camera_images_shown[progress.camera_index] = camera_count
         self._last_camera_images[progress.camera_index] = progress.image
         self._show_calibration_frame(progress.camera_index, progress.image)
         camera_rois = rois_for_camera(self._active_config.enabled_rois, progress.camera_index)

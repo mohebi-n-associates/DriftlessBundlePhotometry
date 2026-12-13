@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.85 - 2026-12-13
+
+### Changed
+
+- The main window checks the settings through one helper before every preview,
+  recording, live view, bleach, device check, power measurement and output test, and
+  resets its live SNR through one method. Unused code paths are gone, and the counter of
+  camera images shown is no longer named as if it counted acquired frames. Nothing
+  changes for the operator. Part of splitting the main window (audit G8).
+
 ## 0.4.84 - 2026-12-13
 
 ### Changed
