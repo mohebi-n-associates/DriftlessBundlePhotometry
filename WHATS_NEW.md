@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.87 - 2026-12-13
+
+### Fixed
+
+- Live dF/F stays accurate on long recordings. Once the display history is thinned to
+  bucket extremes (after about an hour), the control fit and the rolling F0 now use
+  each bucket's average and sample count instead of the extremes, whose noise biased
+  them: on a simulated three-hour recording the fitted control's slope came out 10 %
+  low, so F0 drifted by up to 1.2 %. The median baseline now comes from the
+  recording's first samples, which are kept unthinned, instead of drifting by up to
+  3.4 % after three hours. Recorded data were never affected (audit G-L1).
+
 ## 0.4.86 - 2026-12-13
 
 ### Changed
