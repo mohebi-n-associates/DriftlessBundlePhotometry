@@ -32,12 +32,15 @@ def test_notices_carry_licence_texts_and_say_what_is_missing(tmp_path: Path) -> 
     assert "\nnumpy " in text and "Licence: BSD-3-Clause" in text
     assert "--- numpy-" in text  # numpy's own licence file, reproduced
     assert "\nPython " in text
-    # Qt is LGPL and its wheels ship no licence text: the notice says where its source
-    # and licence are, and the header lists it as missing so a release can see it.
+    # Qt is LGPL: whatever its wheel ships, the notice says where its source is and that
+    # it may be replaced. (Its macOS wheels ship no licence text; its Windows ones do.)
     assert "GNU Lesser General Public License v3" in text
     assert "https://download.qt.io/official_releases/QtForPython/" in text
-    assert "PySide6" in missing
-    assert "Licence text not included for: " in text
+    # Every package without licence text is named in the header, so a release sees it.
+    if missing:
+        assert "Licence text not included for: " + ", ".join(missing) in text
+    for name in missing:
+        assert "This package ships no licence text." in text and f"\n{name} " in text
 
 
 def test_a_kept_licence_text_fills_a_missing_one(tmp_path: Path, monkeypatch) -> None:
