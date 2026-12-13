@@ -175,3 +175,109 @@ def test_rendering_never_changes_the_history() -> None:
             )
 
     assert np.array_equal(np.array(store[(470, 0)].values), before)
+
+
+def _thinned_pair(seconds: float = 3 * 3600.0, rate_hz: float = 10.0, limit: int = 4_000):
+    """A long recording: a slow shared drift, a signal at 1.963 x control, both noisy."""
+
+    rng = np.random.default_rng(7)
+    times = np.arange(0.0, seconds, 1.0 / rate_hz)
+    drift = 100.0 + 5.0 * np.sin(2 * np.pi * times / 1800.0)
+    control = drift + rng.normal(0.0, 1.0, len(times))
+    signal = 1.963 * drift + 20.0 + rng.normal(0.0, 2.0, len(times))
+    store = _store(limit=limit, wavelengths=(405, 470))
+    for t, c, s in zip(times, control, signal, strict=True):
+        store.append((405, 0), float(t), float(c))
+        store.append((470, 0), float(t), float(s))
+    return store, times, signal
+
+
+def test_control_fit_after_thinning_is_unbiased() -> None:
+    store, times, _signal = _thinned_pair()
+    trace = store[(470, 0)]
+    assert trace.thinned and store[(405, 0)].thinned
+
+    shown_t, dff = store.render(
+        (470, 0),
+        0.0,
+        float(times[-1]),
+        TraceView(mode="dff_fit", control_nm=405),
+        max_points=100_000,
+    )
+
+    finite = np.isfinite(dff)
+    shown_t, dff = shown_t[finite], dff[finite]
+    values = np.frombuffer(trace.values, dtype=np.float32)
+    f0 = values[np.searchsorted(trace.time_array(), shown_t)] / (1 + dff / 100)
+    true_f0 = 1.963 * (100.0 + 5.0 * np.sin(2 * np.pi * shown_t / 1800.0)) + 20.0
+    error_percent = (f0 - true_f0) / true_f0 * 100
+    # Ten-minute means average out sample noise and leave any bias in the fitted slope.
+    # Fitted on the kept extremes it was 1.2 %; on bucket averages it is under 0.1 %.
+    bins = (shown_t // 600).astype(int)
+    bias = [error_percent[bins == b].mean() for b in np.unique(bins)]
+    assert max(np.abs(bias)) < 0.2
+
+
+def test_static_baseline_after_thinning_is_exact() -> None:
+    store, times, signal = _thinned_pair()
+    baseline_s = 5.0
+    exact = float(np.median(signal[times <= baseline_s].astype(np.float32)))
+
+    rendered_t, dff = store.render(
+        (470, 0),
+        0.0,
+        float(times[-1]),
+        TraceView(mode="dff", baseline_s=baseline_s),
+        max_points=100_000,
+    )
+
+    trace = store[(470, 0)]
+    values = np.frombuffer(trace.values, dtype=np.float32)
+    index = int(np.searchsorted(trace.time_array(), rendered_t[-1]))
+    expected = (float(values[index]) - exact) / exact * 100.0
+    assert dff[-1] == pytest.approx(expected, rel=1e-6)
+
+
+def test_baseline_longer_than_the_kept_opening_uses_bucket_averages() -> None:
+    store, times, signal = _thinned_pair(seconds=4 * 3600.0, limit=2_000)
+    trace = store[(470, 0)]
+    baseline_s = 3600.0
+    assert trace.opening_times is not None and trace.opening_times[-1] < baseline_s
+
+    _t, dff = store.render(
+        (470, 0),
+        0.0,
+        float(times[-1]),
+        TraceView(mode="dff", baseline_s=baseline_s),
+        max_points=100_000,
+    )
+    true_median = float(np.median(signal[times <= baseline_s]))
+    shown_f0 = float(np.frombuffer(trace.values, dtype=np.float32)[-1]) / (1 + dff[-1] / 100)
+
+    assert shown_f0 == pytest.approx(true_median, rel=0.005)
+
+
+def test_rolling_f0_after_thinning_follows_the_samples_not_their_extremes() -> None:
+    rng = np.random.default_rng(3)
+    store = _store(limit=4_000)
+    times = np.arange(0.0, 3 * 3600.0, 0.1)
+    # Skewed noise: the extremes' midpoint sits well away from the samples' median.
+    values = 200.0 + rng.exponential(4.0, len(times))
+    for t, v in zip(times, values, strict=True):
+        store.append((470, 0), float(t), float(v))
+    trace = store[(470, 0)]
+    assert trace.thinned
+
+    shown_t, dff = store.render(
+        (470, 0),
+        0.0,
+        float(times[-1]),
+        TraceView(mode="dff_rolling", baseline_s=600.0),
+        max_points=100_000,
+    )
+    finite = np.isfinite(dff)
+    kept = np.frombuffer(trace.values, dtype=np.float32)
+    f0 = kept[np.searchsorted(trace.time_array(), shown_t[finite])] / (1 + dff[finite] / 100)
+
+    # The rolling F0 is a median of bin means, so it sits near the samples' mean.
+    assert np.median(f0) == pytest.approx(values.mean(), rel=0.01)

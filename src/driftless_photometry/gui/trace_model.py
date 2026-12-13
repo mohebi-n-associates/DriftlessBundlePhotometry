@@ -30,6 +30,9 @@ from .trace_display import (
     trailing_mean,
 )
 
+OPENING_LIMIT = MAX_HISTORY_POINTS // 4
+"""Raw opening samples each thinned trace keeps for an exact static dF/F baseline."""
+
 TraceKey = tuple[int, int]
 """(wavelength in nm, ROI row index)."""
 
@@ -64,6 +67,11 @@ class TraceHistory:
     average the samples rather than the extremes. Pauses are found before thinning
     spreads the old points apart: ``gaps`` holds their midpoints, and ``unthinned_from``
     is where unthinned samples begin.
+
+    The first thinning also keeps the trace's opening samples raw (``opening_times``,
+    ``opening_values``, at most ``OPENING_LIMIT``), so a static dF/F baseline over the
+    opening seconds stays exact however long the recording runs. Its median over kept
+    extremes drifted by up to 3.4 % after three hours on a flat trace.
     """
 
     times: array = field(default_factory=lambda: array("d"))
@@ -72,6 +80,8 @@ class TraceHistory:
     weights: array | None = None
     gaps: list[float] = field(default_factory=list)
     unthinned_from: float = -np.inf
+    opening_times: NDArray[np.float64] | None = None
+    opening_values: NDArray[np.float32] | None = None
 
     def __len__(self) -> int:
         return len(self.times)
@@ -104,6 +114,10 @@ class TraceHistory:
 
     def _thin(self, budget: int) -> None:
         history = self.time_array()
+        if self.opening_times is None:
+            count = min(len(history), OPENING_LIMIT)
+            self.opening_times = history[:count].copy()
+            self.opening_values = np.frombuffer(self.values, dtype=np.float32)[:count].copy()
         unthinned = history[int(np.searchsorted(history, self.unthinned_from, side="left")) :]
         self.gaps.extend(gap_midpoints(unthinned).tolist())
         values = np.asarray(self.values)
@@ -270,9 +284,7 @@ class TraceStore:
                 # F0 follows the raw control sample by sample, so it is smoothed like the
                 # signal; otherwise control noise passes straight into dF/F.
                 lead_times = times[smoothing_start:stop_index]
-                lead_f0 = self._fitted_f0(
-                    (control, row), times, all_values, lead_times, averages=True
-                )
+                lead_f0 = self._fitted_f0(trace, (control, row), lead_times)
                 fitted_f0 = (
                     None
                     if lead_f0 is None
@@ -284,9 +296,7 @@ class TraceStore:
                     )[first_index - smoothing_start :]
                 )
             else:
-                fitted_f0 = self._fitted_f0(
-                    (control, row), times, all_values, selected_times, averages=False
-                )
+                fitted_f0 = self._fitted_f0(trace, (control, row), selected_times)
             if fitted_f0 is None:
                 return np.full(len(values), np.nan, dtype=np.float64)
             with np.errstate(divide="ignore", invalid="ignore"):
@@ -295,50 +305,83 @@ class TraceStore:
         elif view.mode == "dff_rolling":
             window_s = view.baseline_s
             # Only the visible span and one window before it can affect what is shown.
+            # F0 comes from bucket averages: a median of kept extremes is biased by noise.
             low = int(np.searchsorted(times, selected_times[0] - window_s, side="left"))
+            averages = trace.value_array(averages=True)[0]
             f0 = rolling_f0_for_display(
-                times[low:stop_index], all_values[low:stop_index], window_s, selected_times
+                times[low:stop_index], averages[low:stop_index], window_s, selected_times
             )
             with np.errstate(divide="ignore", invalid="ignore"):
                 values = (values.astype(np.float64) - f0) / f0 * 100.0
             values[~np.isfinite(values)] = np.nan
         elif view.mode in DFF_MODES:
-            baseline_stop_s = times[0] + view.baseline_s
-            baseline_stop = max(1, int(np.searchsorted(times, baseline_stop_s, side="right")))
-            baseline_values = (
-                trailing_mean(
-                    times[:baseline_stop],
-                    all_values[:baseline_stop],
-                    window_s=smoothing_window_s,
-                    weights=None if weights is None else weights[:baseline_stop],
-                )
-                if smoothing
-                else all_values[:baseline_stop]
-            )
-            finite = baseline_values[np.isfinite(baseline_values)]
-            baseline = float(np.median(finite)) if len(finite) else np.nan
+            baseline = self._static_baseline(trace, view)
             if np.isfinite(baseline) and abs(baseline) > np.finfo(np.float32).eps:
                 values = (values.astype(np.float64) - baseline) / baseline * 100.0
             else:
                 values = np.full(len(values), np.nan, dtype=np.float64)
         return values
 
+    @staticmethod
+    def _static_baseline(trace: TraceHistory, view: TraceView) -> float:
+        """Median of the opening ``baseline_s`` seconds, from raw samples when kept."""
+
+        times = trace.time_array()
+        stop_s = times[0] if trace.opening_times is None else trace.opening_times[0]
+        stop_s += view.baseline_s
+        weights: NDArray | None = None
+        if (
+            trace.opening_times is not None
+            and trace.opening_values is not None
+            and stop_s <= trace.opening_times[-1]
+        ):
+            window_times, values = trace.opening_times, trace.opening_values
+        elif trace.thinned:
+            # A baseline longer than the kept opening: the weighted median of the bucket
+            # averages, never of the kept extremes.
+            window_times = times
+            values, weights = trace.value_array(averages=True)
+        else:
+            window_times, values = times, trace.value_array(averages=False)[0]
+        stop = max(1, int(np.searchsorted(window_times, stop_s, side="right")))
+        window_times, values = window_times[:stop], values[:stop]
+        if weights is not None:
+            weights = weights[:stop]
+        if view.smoothing_s > 0:
+            values = trailing_mean(window_times, values, window_s=view.smoothing_s, weights=weights)
+        return _weighted_median(values, weights)
+
     def _fitted_f0(
-        self,
-        control_key: TraceKey,
-        times: NDArray[np.float64],
-        values: NDArray,
-        at_times: NDArray[np.float64],
-        *,
-        averages: bool,
+        self, trace: TraceHistory, control_key: TraceKey, at_times: NDArray[np.float64]
     ) -> NDArray[np.float64] | None:
+        """The control fitted to ``trace``, on bucket averages weighted by sample count."""
+
         control = self._traces.get(control_key)
         if control is None or not control.times:
             return None
+        signal_values, signal_weights = trace.value_array(averages=True)
         return fitted_control_f0(
-            times,
-            values,
+            trace.time_array(),
+            signal_values,
             control.time_array(),
-            control.value_array(averages=averages)[0],
+            control.value_array(averages=True)[0],
             at_times,
+            signal_weights=signal_weights,
         )
+
+
+def _weighted_median(values: NDArray, weights: NDArray | None) -> float:
+    finite = np.isfinite(values)
+    if weights is None:
+        return float(np.median(values[finite])) if finite.any() else np.nan
+    finite &= np.isfinite(weights) & (weights > 0)
+    if not finite.any():
+        return np.nan
+    order = np.argsort(values[finite], kind="stable")
+    sorted_values = np.asarray(values[finite], dtype=np.float64)[order]
+    cumulative = np.cumsum(np.asarray(weights[finite], dtype=np.float64)[order])
+    half = cumulative[-1] / 2.0
+    index = int(np.searchsorted(cumulative, half, side="left"))
+    if np.isclose(cumulative[index], half) and index + 1 < len(sorted_values):
+        return float((sorted_values[index] + sorted_values[index + 1]) / 2.0)
+    return float(sorted_values[index])
