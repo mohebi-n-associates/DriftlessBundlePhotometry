@@ -744,8 +744,10 @@ def test_operator_marks_are_timed_through_the_latest_frame(tmp_path: Path) -> No
         marks = io.read().events["event_marks"].to_dataframe()
     assert marks["event_name"].tolist() == ["Tone"]
     assert marks["source"].tolist() == ["button"]
-    # Simulated frames arrive at once, so the mark lands on the frame it followed.
-    assert marks["timestamp"].iloc[0] == pytest.approx(stamps[0], abs=0.01)
+    # The mark is timed through the frame it followed, plus the host time between that
+    # frame's processing and the press: never early, and late only by that delay. A
+    # loaded Windows runner took 15 ms, past this test's earlier 10 ms window.
+    assert stamps[0] <= marks["timestamp"].iloc[0] <= stamps[0] + 0.1
     assert [mark.name for mark in shown] == ["Tone"]
     with pytest.raises(ValueError, match="key or a button"):
         engine.mark_event("Tone", "ttl")

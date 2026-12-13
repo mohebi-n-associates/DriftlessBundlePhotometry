@@ -19,6 +19,8 @@ _No unreleased changes._
   point now carries how many samples it stands for and their average. Smoothing and
   live dF/F then average the samples, not the kept extremes. Recorded data were never
   affected (audit G-L11).
+- A test of operator-mark timing allowed only 10 ms of host delay and failed on a loaded
+  Windows CI runner; it now checks the mark is never early and at most 100 ms late.
 
 ## 0.4.88 - 2026-12-13
 
