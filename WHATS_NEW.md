@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.92 - 2026-12-13
+
+### Changed
+
+- The error log and the display preferences (theme, the startup update check) are now
+  written on a background thread, in order, instead of on the window's thread. A
+  Documents folder on OneDrive or a network share can no longer freeze the window
+  while it writes. Pending writes finish before DBF exits (audit G-L5).
+
 ## 0.4.91 - 2026-12-13
 
 ### Fixed
