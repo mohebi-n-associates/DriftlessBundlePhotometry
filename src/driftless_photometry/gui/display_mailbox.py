@@ -13,7 +13,7 @@ from driftless_photometry.config import SessionConfig
 from driftless_photometry.domain import EventMark, InvalidTimeInterval, TTLEdge
 from driftless_photometry.live_trace import LiveTracePoint, camera_live_trace_points
 
-from .trace_display import compact_history
+from .trace_display import compact_history_with_means
 
 
 @dataclass(frozen=True)
@@ -69,14 +69,18 @@ class DisplayMailbox:
                     points = self._points.setdefault(key, [])
                     points.append(point)
                     if len(points) > self.MAX_POINTS:
-                        times, values = compact_history(
+                        # Kept extremes carry their bucket's average and sample count, so
+                        # smoothing and dF/F downstream average samples, not extremes.
+                        times, values, means, weights = compact_history_with_means(
                             np.asarray([p.timestamp_s for p in points]),
                             np.asarray([p.value for p in points]),
+                            np.asarray([p.average for p in points]),
+                            np.asarray([p.weight for p in points]),
                             self.MAX_POINTS // 2,
                         )
                         self._points[key] = [
-                            LiveTracePoint(float(t), *key, float(v))
-                            for t, v in zip(times, values, strict=True)
+                            LiveTracePoint(float(t), *key, float(v), weight=float(w), mean=float(m))
+                            for t, v, m, w in zip(times, values, means, weights, strict=True)
                         ]
                         self._aggregated = True
             notify = not self._notified
