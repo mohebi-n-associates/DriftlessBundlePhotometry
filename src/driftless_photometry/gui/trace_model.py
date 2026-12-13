@@ -88,6 +88,8 @@ class TraceHistory:
 
     @property
     def thinned(self) -> bool:
+        """Whether some points stand for several samples (thinned or aggregated)."""
+
         return self.means is not None
 
     @property
@@ -99,14 +101,29 @@ class TraceHistory:
 
         return not self.times or timestamp_s > self.times[-1]
 
-    def append(self, timestamp_s: float, value: float, *, limit: int) -> bool:
-        """Add one sample; True when this thinned the history to stay within ``limit``."""
+    def append(
+        self,
+        timestamp_s: float,
+        value: float,
+        *,
+        limit: int,
+        mean: float | None = None,
+        weight: float = 1.0,
+    ) -> bool:
+        """Add one point; True when this thinned the history to stay within ``limit``.
 
+        A point standing for several samples (``weight``, averaging ``mean``) arrives
+        when the display fell behind; it makes the history keep averages from then on.
+        """
+
+        if self.means is None and (weight != 1.0 or (mean is not None and mean != value)):
+            self.means = array("f", self.values)
+            self.weights = array("f", [1.0]) * len(self.values)
         self.times.append(timestamp_s)
         self.values.append(value)
         if self.means is not None and self.weights is not None:
-            self.means.append(value)
-            self.weights.append(1.0)
+            self.means.append(value if mean is None else mean)
+            self.weights.append(weight)
         if len(self.times) <= limit:
             return False
         self._thin(limit // 2)
@@ -117,7 +134,9 @@ class TraceHistory:
         if self.opening_times is None:
             count = min(len(history), OPENING_LIMIT)
             self.opening_times = history[:count].copy()
-            self.opening_values = np.frombuffer(self.values, dtype=np.float32)[:count].copy()
+            # Averages: the samples themselves, unless the display mailbox aggregated some.
+            opening = self.values if self.means is None else self.means
+            self.opening_values = np.frombuffer(opening, dtype=np.float32)[:count].copy()
         unthinned = history[int(np.searchsorted(history, self.unthinned_from, side="left")) :]
         self.gaps.extend(gap_midpoints(unthinned).tolist())
         values = np.asarray(self.values)
@@ -194,10 +213,20 @@ class TraceStore:
         trace = self._traces.get(key)
         return trace is not None and trace.accepts(timestamp_s)
 
-    def append(self, key: TraceKey, timestamp_s: float, value: float) -> bool:
+    def append(
+        self,
+        key: TraceKey,
+        timestamp_s: float,
+        value: float,
+        *,
+        mean: float | None = None,
+        weight: float = 1.0,
+    ) -> bool:
         """Add a point ``accepts`` allowed; True when it thinned that trace's history."""
 
-        return self._traces[key].append(timestamp_s, value, limit=self.history_limit)
+        return self._traces[key].append(
+            timestamp_s, value, limit=self.history_limit, mean=mean, weight=weight
+        )
 
     def latest_s(self, wavelength: int) -> float | None:
         """The newest time drawn at ``wavelength`` across ROI rows."""

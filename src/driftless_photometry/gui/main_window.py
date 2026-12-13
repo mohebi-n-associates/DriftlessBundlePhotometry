@@ -4644,7 +4644,9 @@ class MainWindow(QMainWindow):
                 if self._snr_first_s is None:
                     self._snr_first_s = point.timestamp_s
             latest_s = max(latest_s, point.timestamp_s)
-            thinned = self._traces.append(key, point.timestamp_s, point.value)
+            thinned = self._traces.append(
+                key, point.timestamp_s, point.value, mean=point.mean, weight=point.weight
+            )
             window = self._roi_value_window.setdefault(
                 (point.wavelength_nm, point.fiber_id), [0.0, 0]
             )

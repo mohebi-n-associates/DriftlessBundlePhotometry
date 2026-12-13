@@ -251,7 +251,10 @@ def downsample_min_max(
 
     Bucket widths are powers of two and boundaries are anchored to absolute sample
     index. Extrema remain in their original temporal order, so brief excursions stay
-    visible without sending every acquired point to the graphics pipeline.
+    visible without sending every acquired point to the graphics pipeline. A bucket
+    whose extrema are one sample gives one point, not the same point twice. A bucket
+    holding a NaN (a dF/F with no F0, say) also gives a NaN point at the first NaN's
+    time, so the line still breaks there rather than joining across it.
     """
 
     x = np.asarray(times, dtype=np.float64)
@@ -265,12 +268,16 @@ def downsample_min_max(
     if len(x) <= max_points:
         return x.copy(), y.copy()
 
-    target_buckets = max(1, max_points // 2)
+    # Each bucket gives its two extrema, and a third point when NaNs must break the line.
+    per_bucket = 2 if np.isfinite(y).all() else 3
+    if max_points < per_bucket:
+        per_bucket = 2
+    target_buckets = max(1, max_points // per_bucket)
     samples_per_bucket = len(x) / target_buckets
     bucket_width = 1 << int(np.ceil(np.log2(max(1.0, samples_per_bucket))))
     lead = first_index % bucket_width
     bucket_count = int(np.ceil((lead + len(x)) / bucket_width))
-    while bucket_count * 2 > max_points:
+    while bucket_count * per_bucket > max_points:
         bucket_width *= 2
         lead = first_index % bucket_width
         bucket_count = int(np.ceil((lead + len(x)) / bucket_width))
@@ -280,6 +287,9 @@ def downsample_min_max(
     buckets = padded_values.reshape(bucket_count, bucket_width)
     finite = np.isfinite(buckets)
     usable = finite.any(axis=1)
+    real = np.zeros(padded_count, dtype=bool)
+    real[lead : lead + len(y)] = True
+    missing = real.reshape(bucket_count, bucket_width) & ~finite
     safe_min = np.where(finite, buckets, np.inf)
     safe_max = np.where(finite, buckets, -np.inf)
     minimum_offsets = np.argmin(safe_min, axis=1)
@@ -287,12 +297,24 @@ def downsample_min_max(
     bases = np.arange(bucket_count, dtype=np.int64) * bucket_width - lead
     minimum_indices = bases + minimum_offsets
     maximum_indices = bases + maximum_offsets
-    first_extrema = np.minimum(minimum_indices, maximum_indices)
-    second_extrema = np.maximum(minimum_indices, maximum_indices)
-    indices = np.column_stack((first_extrema, second_extrema)).reshape(-1)
-    valid_indices = np.repeat(usable, 2) & (indices >= 0) & (indices < len(x))
-    selected = indices[valid_indices]
-    return x[selected].copy(), y[selected].copy()
+    absent = np.iinfo(np.int64).max
+    first_extrema = np.where(usable, np.minimum(minimum_indices, maximum_indices), absent)
+    second_extrema = np.where(
+        usable & (minimum_indices != maximum_indices),
+        np.maximum(minimum_indices, maximum_indices),
+        absent,
+    )
+    columns = [first_extrema, second_extrema]
+    if per_bucket == 3:
+        has_missing = missing.any(axis=1)
+        columns.append(np.where(has_missing, bases + np.argmax(missing, axis=1), absent))
+    indices = np.sort(np.column_stack(columns), axis=1).reshape(-1)
+    selected = indices[(indices >= 0) & (indices < len(x))]
+    out_x = x[selected].copy()
+    out_y = y[selected].copy()
+    # A bucket's NaN point is NaN even if the sample there was, say, infinite.
+    out_y[~np.isfinite(out_y)] = np.nan
+    return out_x, out_y
 
 
 FIT_MAX_POINTS = 20_000
@@ -472,6 +494,9 @@ def break_at_gaps(
     known_gaps_s: NDArray[np.float64] | None = None,
 ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
     """Insert a NaN wherever the samples paused, so the line is not drawn across it.
+
+    Each break adds one point beyond the decimated budget: a few per screen at most,
+    since gaps are pauses of a second or more.
 
     Gaps are found in ``raw_times``, unthinned samples behind the display, not in the
     downsampled display points, whose spacing grows with the visible span. Where the
