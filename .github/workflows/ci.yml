@@ -38,6 +38,9 @@ jobs:
         run: python -m ruff check .
       - name: Check formatting
         run: python -m ruff format --check .
+      - name: Type-check
+        # Modules not yet passing are listed in pyproject.toml's mypy overrides.
+        run: python -m mypy
       - name: Verify synchronized agent contracts
         run: >-
           python -c "from pathlib import Path;
@@ -67,7 +70,11 @@ jobs:
         run: python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
       - name: Run full test suite
         # A test stuck for 5 minutes dumps every thread's stack, naming where it hangs.
-        run: python -X faulthandler -m pytest -q -rf -o faulthandler_timeout=300
+        # One job also measures line coverage and fails below the floor.
+        run: >-
+          python -X faulthandler -m pytest -q -rf -o faulthandler_timeout=300
+          ${{ matrix.os == 'macos-latest' && matrix.python-version == '3.13'
+          && '--cov=driftless_photometry --cov-report=term --cov-fail-under=90' || '' }}
 
   wheel-smoke:
     name: Wheel smoke (${{ matrix.os }}, ${{ matrix.mode }})

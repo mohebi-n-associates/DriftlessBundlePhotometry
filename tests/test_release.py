@@ -200,3 +200,16 @@ def test_the_installer_asks_before_installing_an_older_version() -> None:
     assert f"Uninstall\\{{{app_id}}}_is1" in script
     assert "CompareVersions('{#AppVersion}', Installed) < 0" in script
     assert "MB_YESNO, IDNO) = IDYES" in script  # silent installs answer No
+
+
+def test_type_check_ratchet_lists_only_real_modules() -> None:
+    import tomllib
+
+    config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["tool"]["mypy"]
+    (override,) = config["overrides"]
+    modules = override["module"]
+    assert override["ignore_errors"] is True
+    assert modules == sorted(modules)
+    for module in modules:
+        path = Path("src", *module.split("."))
+        assert path.with_suffix(".py").exists(), f"{module} no longer exists; drop it"

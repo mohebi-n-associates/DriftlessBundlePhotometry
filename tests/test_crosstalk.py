@@ -37,7 +37,7 @@ def test_dialog_captures_dark_then_each_fiber_and_summarises(qtbot) -> None:
     dialog.fiber_combo.setCurrentIndex(1)
     dialog.fiber_button.click()
     frames({"a": 120.0, "b": 1100.0}, 10.0)
-    assert dialog.result() == {470: {"b": {"a": pytest.approx(2.0)}}}
+    assert dialog.percentages() == {470: {"b": {"a": pytest.approx(2.0)}}}
     assert dialog.table.item(1, 0).text() == "2.0 %"
     assert dialog.table.item(0, 0).text() == "—"
 

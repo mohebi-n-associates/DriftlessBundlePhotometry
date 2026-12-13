@@ -97,7 +97,11 @@ def live_snr(times: Sequence[float], values: Sequence[float]) -> tuple[float, fl
     # The PSD assumes even sampling, so use only the latest stretch without a gap
     # (a sequential-excitation dark window or a sequencer restart): a gap inside the
     # window would be read as signal power.
-    gaps = np.flatnonzero(np.diff(t) > GAP_PERIODS / fs) if np.isfinite(fs) else []
+    gaps = (
+        np.flatnonzero(np.diff(t) > GAP_PERIODS / fs)
+        if np.isfinite(fs)
+        else np.empty(0, dtype=np.intp)
+    )
     if len(gaps):
         start = int(gaps[-1]) + 1
         t, y = t[start:], y[start:]
