@@ -1168,8 +1168,8 @@ def test_gui_records_markers_and_named_ttl_events_and_draws_them(qtbot, tmp_path
 
     window = MainWindow(output_directory=tmp_path, default_fibers=1, default_duration_s=2.5)
     qtbot.addWidget(window)
-    window.marker_name_edits["1"].setText("Tone")
-    check, line, low, high, name = window.ttl_event_rows[0]
+    window.events_group.marker_name_edits["1"].setText("Tone")
+    check, line, low, high, name = window.events_group.ttl_event_rows[0]
     check.setChecked(True)
     line.setCurrentIndex(line.findData(1))
     low.setValue(50)
@@ -1210,12 +1210,12 @@ def test_gui_records_markers_and_named_ttl_events_and_draws_them(qtbot, tmp_path
 def test_gui_event_settings_round_trip(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
-    _check, label, edges = window.ttl_input_rows[3]
+    _check, label, edges = window.events_group.ttl_input_rows[3]
     label.setText("lick")
     edges.setCurrentIndex(edges.findData("rising"))
-    window.ttl_input_rows[4][0].setChecked(False)
-    window.marker_name_edits["2"].setText("Shock")
-    rule = window.ttl_event_rows[1]
+    window.events_group.ttl_input_rows[4][0].setChecked(False)
+    window.events_group.marker_name_edits["2"].setText("Shock")
+    rule = window.events_group.ttl_event_rows[1]
     rule[0].setChecked(True)
     rule[1].setCurrentIndex(rule[1].findData(2))
     rule[4].setText("Reward")
@@ -1526,8 +1526,8 @@ def test_gui_keeps_event_settings_the_panel_cannot_show(qtbot, tmp_path: Path) -
 
     assert [(m.key, m.name) for m in rebuilt.event_markers] == [("2", "Tone"), ("7", "Shock")]
     assert [rule.name for rule in rebuilt.ttl_events] == [f"E{i}" for i in range(6)]
-    assert "keys 7" in window.events_extra_label.text()
-    assert "2 more named TTL event(s)" in window.events_extra_label.text()
+    assert "keys 7" in window.events_group.extra_label.text()
+    assert "2 more named TTL event(s)" in window.events_group.extra_label.text()
 
 
 def test_gui_trace_axis_shows_plain_pixel_intensity(qtbot, tmp_path: Path) -> None:
@@ -1662,17 +1662,17 @@ def test_gui_draws_ttl_edges_with_toggles_and_keeps_per_roi_notes(qtbot, tmp_pat
 def test_gui_assigns_ttl_inputs_to_rois(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=2)
     qtbot.addWidget(window)
-    assert window.ttl_roi_buttons[1].text() == "All ROIs"
+    assert window.events_group.ttl_roi_buttons[1].text() == "All ROIs"
 
-    window._toggle_ttl_roi(1, "fiber_02", True)
-    assert window.ttl_roi_buttons[1].text() == "ROI 2"
+    window.events_group.toggle_input_roi(1, "fiber_02", True)
+    assert window.events_group.ttl_roi_buttons[1].text() == "ROI 2"
     config = window._build_config()
     assert next(t for t in config.ttl_inputs if t.line == 1).fiber_ids == ("fiber_02",)
     assert config.ttl_lines_for("fiber_01") == {2, 3, 4}
 
-    window._set_ttl_rois(1, ())
+    window.events_group.set_input_rois(1, ())
     window._apply_configuration(config)
-    assert window.ttl_roi_buttons[1].text() == "ROI 2"
+    assert window.events_group.ttl_roi_buttons[1].text() == "ROI 2"
     assert window._build_config().ttl_inputs == config.ttl_inputs
 
 
