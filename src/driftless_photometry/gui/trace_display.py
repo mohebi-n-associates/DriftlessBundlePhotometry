@@ -306,6 +306,8 @@ def fitted_control_f0(
     control_times: NDArray[np.float64],
     control_values: NDArray[np.floating],
     at_times: NDArray[np.float64],
+    *,
+    signal_weights: NDArray[np.floating] | None = None,
 ) -> NDArray[np.float64] | None:
     """F0 for dF/F from the isosbestic control trace (410 nm on RWD, 405 nm on Custom).
 
@@ -313,6 +315,10 @@ def fitted_control_f0(
     by least squares, ``signal ~ slope * control + intercept``, over every sample both
     traces cover. The fitted control at ``at_times`` is F0. Returns None until three
     finite pairs exist, or while the control does not vary.
+
+    Thinned history must be fitted on its bucket averages, with ``signal_weights`` the
+    number of samples each stands for. Fitted on the kept extremes instead, noise
+    widened the signal's spread and the slope came out biased (1.77 for a true 1.96).
     """
 
     if len(control_times) < 3 or len(signal_times) < 3:
@@ -324,15 +330,28 @@ def fitted_control_f0(
     stride = max(1, (last - first) // FIT_MAX_POINTS)
     times = signal_times[first:last:stride]
     signal = np.asarray(signal_values[first:last:stride], dtype=np.float64)
+    weights = (
+        None
+        if signal_weights is None
+        else np.asarray(signal_weights[first:last:stride], dtype=np.float64)
+    )
     control_stride = max(1, len(control_times) // FIT_MAX_POINTS)
     control_grid = control_times[::control_stride]
     control = np.interp(
         times, control_grid, np.asarray(control_values[::control_stride], dtype=np.float64)
     )
     finite = np.isfinite(control) & np.isfinite(signal)
+    if weights is not None:
+        finite &= np.isfinite(weights) & (weights > 0)
     if np.count_nonzero(finite) < 3 or np.ptp(control[finite]) <= 0:
         return None
-    slope, intercept = np.polyfit(control[finite], signal[finite], 1)
+    # polyfit weights scale residuals, so a point standing for n samples gets sqrt(n).
+    slope, intercept = np.polyfit(
+        control[finite],
+        signal[finite],
+        1,
+        w=None if weights is None else np.sqrt(weights[finite]),
+    )
     if len(at_times) == 0:
         return np.empty(0, dtype=np.float64)
     # Evaluate on just the control samples around the requested times.

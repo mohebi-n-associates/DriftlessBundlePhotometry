@@ -261,7 +261,9 @@ per pixel column, and TTL lines are thinned to one per pixel column. None of thi
 changes recorded data.
 
 If the display history is aggregated, its hint identifies this and live dF/F is an
-approximation. Saved raw samples and events remain complete. Only the most recent
+approximation: F0 then comes from averages of the thinned samples (the median baseline
+from the recording's first samples, which are kept), so it stays close to F0 computed
+from every sample. Saved raw samples and events remain complete. Only the most recent
 512 event marks are drawn. Use **Review setup…** to check subjects, wavelengths,
 recording conditions, output location, and the estimate for the complete ROI file
 set before pressing Record.
