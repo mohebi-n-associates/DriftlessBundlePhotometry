@@ -325,11 +325,18 @@ def write_session_artifacts(
     root = config.output_directory.expanduser().resolve()
     log = data.session_log or session_log_text(config, data)
     if nwb_paths:
+        present = [path for path in nwb_paths if path.exists()]
         log += "\nNWB files (under the output folder)\n" + "".join(
             f"  {path.relative_to(root).as_posix() if path.is_relative_to(root) else path}"
             f" ({path.stat().st_size / 1e6:.1f} MB)\n"
-            for path in nwb_paths
-            if path.exists()
+            for path in present
+        )
+        # The set-complete marker: written only after every ROI file of the set was
+        # validated and promoted, so a log without it marks an unfinished set.
+        state = "complete" if len(present) == len(nwb_paths) else "INCOMPLETE"
+        log += (
+            f"NWB file set {state}: {len(present)} of {len(nwb_paths)} ROI files "
+            "validated and promoted\n"
         )
     settings = (
         json.dumps(

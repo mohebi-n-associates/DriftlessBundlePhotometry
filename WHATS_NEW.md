@@ -8,6 +8,18 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.93 - 2026-12-13
+
+### Fixed
+
+- Saving can never overwrite a file. Promotion now renames each validated partial
+  without replacing: Windows' rename refuses an existing name, and on macOS and Linux a
+  hard link is refused atomically if the name is taken. Before, a file saved under the
+  final name between DBF's check and its rename was overwritten.
+- Each session log's NWB file list now ends with "NWB file set complete: N of N ROI
+  files validated and promoted", written only after the whole set is in place, so a
+  log without it marks an unfinished set (audit S-L2).
+
 ## 0.4.92 - 2026-12-13
 
 ### Changed

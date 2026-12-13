@@ -228,6 +228,14 @@ values, images, and event counts before reusing an existing final or partial fil
 This allows safe resumption after interruption between validation and promotion.
 Invalid partials may be regenerated from the unchanged committed spool; a mismatched
 canonical `.nwb` is surfaced and never replaced automatically.
+Promotion renames each validated partial without ever replacing a file: Windows' rename
+refuses an existing name, and on POSIX a hard link is made (refused atomically if the
+name is taken) before the partial name is removed, so a file that appears under the
+final name at the last instant is kept and reported. Promotion of a set is not one
+atomic step: a file held open elsewhere can stop it partway, which recovery resumes.
+Each animal folder's session log, written only after the whole set was promoted, ends
+its file list with `NWB file set complete: N of N ROI files validated and promoted`;
+a log without that line marks an unfinished set.
 
 Software capacity gates use small deterministic fixtures: 300 frames/s trace-only
 and 60 frames/s with retained 32 × 24 `uint16` frames, each for one ROI and one

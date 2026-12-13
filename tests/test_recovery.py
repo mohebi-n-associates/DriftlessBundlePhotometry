@@ -1,5 +1,4 @@
 import json
-import os
 from pathlib import Path
 
 import h5py
@@ -176,7 +175,9 @@ def test_recovery_resumes_interrupted_multi_roi_promotion(
     _submit_frames(spool, 3)
     spool.close()
 
-    real_replace = os.replace
+    from driftless_photometry.storage import nwb as nwb_module
+
+    real_rename = nwb_module._rename_without_replacing
     promotion_count = 0
 
     def interrupt_second_promotion(source, destination) -> None:
@@ -185,9 +186,9 @@ def test_recovery_resumes_interrupted_multi_roi_promotion(
             promotion_count += 1
             if promotion_count == 2:
                 raise OSError("simulated process interruption during promotion")
-        real_replace(source, destination)
+        real_rename(source, destination)
 
-    monkeypatch.setattr("driftless_photometry.storage.nwb.os.replace", interrupt_second_promotion)
+    monkeypatch.setattr(nwb_module, "_rename_without_replacing", interrupt_second_promotion)
     with pytest.raises(OSError, match="process interruption"):
         recover_session_spool(spool.path, keep_spool=True)
 
@@ -196,7 +197,7 @@ def test_recovery_resumes_interrupted_multi_roi_promotion(
     ]
     assert len(final_paths) == 1
     assert len(list(tmp_path.rglob("*.partial.nwb"))) == 1
-    monkeypatch.setattr("driftless_photometry.storage.nwb.os.replace", real_replace)
+    monkeypatch.setattr(nwb_module, "_rename_without_replacing", real_rename)
 
     resumed = recover_session_spool(spool.path, keep_spool=True)
 

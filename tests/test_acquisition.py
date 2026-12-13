@@ -925,6 +925,8 @@ def test_each_animal_gets_a_dated_folder_with_its_nwbs_log_settings_and_roi_maps
         log = (folder / f"{animal}_{stamp}_session_log.txt").read_text(encoding="utf-8")
         assert "saline injection [fiber_02]" in log
         assert f"animal-02/{date}/Photometry/animal-02_not_specified_Fiber_2_{stamp}.nwb" in log
+        # The set-complete marker, written only once every ROI file was promoted.
+        assert "NWB file set complete: 3 of 3 ROI files validated and promoted" in log
     assert {report.path.parents[3] for report in result.reports} == {tmp_path}
     assert not list(tmp_path.rglob("*.photometry-spool"))
     with NWBHDF5IO(result.reports[0].path, mode="r", load_namespaces=True) as io:
