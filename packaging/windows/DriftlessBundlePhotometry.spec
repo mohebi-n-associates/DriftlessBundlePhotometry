@@ -93,3 +93,14 @@ application = COLLECT(
     upx_exclude=[],
     name="DriftlessBundlePhotometry",
 )
+
+# Third-party notices beside the executable, from the environment just bundled: Qt
+# (LGPL), Python, HDF5, NumPy, the NWB stack and, for RWD rigs, Allied Vision's VmbC.
+import sys  # noqa: E402
+
+sys.path.insert(0, str(ROOT))
+from tools.third_party_notices import write_notices  # noqa: E402
+
+_missing = write_notices(Path(DISTPATH) / "DriftlessBundlePhotometry" / "THIRD_PARTY_NOTICES.txt")
+if _missing:
+    print("Licence text not bundled for: " + ", ".join(_missing))
