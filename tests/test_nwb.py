@@ -610,3 +610,55 @@ def test_a_configured_wavelength_never_observed_has_an_empty_response_series(
             observed = 1 if wavelength == 405 else 0
             assert response.data.shape == (observed, 1)
             assert len(response.timestamps) == len(command.data) == observed
+
+
+def test_promotion_never_overwrites_a_file_that_appears_in_the_last_instant(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Before 0.4.93 the final name was checked, then os.replace'd: a file saved under
+    # that name in between was overwritten. Now the rename itself refuses.
+    from driftless_photometry.storage import nwb as nwb_module
+
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    real_promote = nwb_module._durable_promote
+    appeared: list[Path] = []
+
+    def collide_then_promote(partial_path: Path, final_path: Path) -> None:
+        if not appeared:  # saved by another program after every check DBF makes
+            final_path.write_bytes(b"someone else's data")
+            appeared.append(final_path)
+        real_promote(partial_path, final_path)
+
+    monkeypatch.setattr(nwb_module, "_durable_promote", collide_then_promote)
+    with pytest.raises(FileExistsError, match="appeared while saving"):
+        write_session_nwbs(config, data, calibration_image=frames[0])
+    assert appeared[0].read_bytes() == b"someone else's data"
+    partial = appeared[0].with_name(appeared[0].name.replace(".nwb", ".partial.nwb"))
+    assert partial.exists()  # the validated file is kept for recovery
+
+
+@pytest.mark.parametrize("hard_links", [True, False])
+def test_renaming_refuses_an_existing_target_and_keeps_both(
+    tmp_path: Path, monkeypatch, hard_links: bool
+) -> None:
+    import os
+
+    from driftless_photometry.storage.nwb import _rename_without_replacing
+
+    if not hard_links:  # exFAT and some network shares
+
+        def no_links(*_args) -> None:
+            raise PermissionError("operation not permitted")
+
+        monkeypatch.setattr(os, "link", no_links)
+    source, target = tmp_path / "a.partial.nwb", tmp_path / "a.nwb"
+    source.write_bytes(b"validated")
+    target.write_bytes(b"other")
+
+    with pytest.raises(FileExistsError):
+        _rename_without_replacing(source, target)
+    assert source.read_bytes() == b"validated" and target.read_bytes() == b"other"
+
+    target.unlink()
+    _rename_without_replacing(source, target)
+    assert target.read_bytes() == b"validated" and not source.exists()

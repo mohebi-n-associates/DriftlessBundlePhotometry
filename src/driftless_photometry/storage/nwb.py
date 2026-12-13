@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping
@@ -1736,7 +1737,7 @@ def _validate_roi_nwb(
     )
 
 
-def _durable_replace(partial_path: Path, final_path: Path) -> None:
+def _durable_promote(partial_path: Path, final_path: Path) -> None:
     """Promote a validated partial file so that it survives a power loss.
 
     Callers delete the recovery spool right after promotion, so the file's data must
@@ -1744,17 +1745,44 @@ def _durable_replace(partial_path: Path, final_path: Path) -> None:
     rename can outlive file data that was still cached. Sync the file, rename it, then
     sync its folder (POSIX; Windows cannot open a folder for syncing, and NTFS journals
     the rename itself).
+
+    The rename never overwrites: a file that appears under the final name, even in the
+    instant after the caller checked, raises ``FileExistsError`` and both files stay.
     """
 
     with partial_path.open("r+b") as stream:
         os.fsync(stream.fileno())
-    os.replace(partial_path, final_path)
+    _rename_without_replacing(partial_path, final_path)
     if os.name != "nt":
         folder = os.open(final_path.parent, os.O_RDONLY)
         try:
             os.fsync(folder)
         finally:
             os.close(folder)
+
+
+def _rename_without_replacing(source: Path, target: Path) -> None:
+    """Rename ``source`` to ``target``, failing with FileExistsError if ``target`` exists.
+
+    ``os.replace`` would overwrite. Windows' rename refuses an existing target; on POSIX
+    a hard link is made first (refused atomically if the name is taken), then the old
+    name removed. A file system without hard links (exFAT, some network shares) falls
+    back to a check just before the replace.
+    """
+
+    if os.name == "nt":
+        os.rename(source, target)
+        return
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:
+        if target.exists():
+            raise FileExistsError(errno.EEXIST, "file exists", str(target)) from None
+        os.replace(source, target)
+        return
+    os.unlink(source)
 
 
 def write_session_nwbs(
@@ -1811,14 +1839,15 @@ def write_session_nwbs(
             )
         )
     for report, (_, partial_path) in zip(reports, paths, strict=True):
-        if report.path.exists():
-            # Appeared while the set was written and checked; os.replace would overwrite
-            # it. The validated partial stays for recovery to resume.
+        try:
+            _durable_promote(partial_path, report.path)
+        except FileExistsError:
+            # Appeared while the set was written and checked. The validated partial stays
+            # for recovery to resume; the other file is never overwritten.
             raise FileExistsError(
                 f"ROI output appeared while saving: {report.path}; the validated file is "
                 f"kept as {partial_path}"
-            )
-        _durable_replace(partial_path, report.path)
+            ) from None
     if on_progress is not None:
         on_progress(
             FinalizationProgress(
@@ -1924,7 +1953,7 @@ def recover_or_resume_session_nwbs(
         )
     for report, (final_path, partial_path) in zip(reports, paths, strict=True):
         if not final_path.exists():
-            _durable_replace(partial_path, report.path)
+            _durable_promote(partial_path, report.path)
     if on_progress is not None:
         on_progress(
             FinalizationProgress(

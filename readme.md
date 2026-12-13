@@ -380,7 +380,9 @@ into unrelated directories. Successful recovery validates the complete
 NWB set before removing the spool; add `--keep-spool` for forensic retention.
 Recovery is idempotent and can resume if a process stopped after validating partials
 or while promoting the multi-ROI set. Existing canonical files must match the spool
-exactly and are never overwritten silently. Incomplete acquisitions are explicitly
+exactly and are never overwritten. Each session log ends its NWB file list with
+`NWB file set complete: N of N ROI files validated and promoted` once the whole set is
+in place. Incomplete acquisitions are explicitly
 marked in the NWB system event table. Legacy schema-v1 spools remain recoverable, but
 the resulting invalid-time record identifies the per-frame host receipt and commanded
 intensity provenance that those older spools never persisted.
