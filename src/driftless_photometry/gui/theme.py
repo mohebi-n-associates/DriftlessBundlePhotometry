@@ -11,8 +11,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 from driftless_photometry.settings import settings_root
+
+from .background_io import flush_background_writes, write_in_background
 
 THEMES = ("dark", "light")
 _PREFERENCES_NAME = "ui_preferences.json"
@@ -231,6 +234,7 @@ def stylesheet(theme: str) -> str:
 def load_theme() -> str:
     """The operator's saved theme, or dark."""
 
+    flush_background_writes()  # see this session's own saves
     try:
         saved = json.loads((settings_root() / _PREFERENCES_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -240,9 +244,15 @@ def load_theme() -> str:
 
 
 def save_theme(theme: str) -> None:
+    """Save off the GUI thread; the theme applies for this session either way."""
+
     if theme not in THEMES:
         raise ValueError(f"unknown theme {theme!r}")
     path = settings_root() / _PREFERENCES_NAME
+    write_in_background(lambda: _store_theme(path, theme))
+
+
+def _store_theme(path: Path, theme: str) -> None:
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(saved, dict):

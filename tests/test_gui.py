@@ -22,6 +22,7 @@ from driftless_photometry.diagnostics import (
     FinalizationProgress,
     FinalizationStage,
 )
+from driftless_photometry.gui.background_io import flush_background_writes
 from driftless_photometry.gui.main_window import MainWindow
 from driftless_photometry.hardware.rwd_controller_protocol import RWDLed
 from driftless_photometry.settings import load_default_settings, save_default_settings
@@ -1500,6 +1501,7 @@ def test_gui_logs_failures_to_the_settings_folder(qtbot, tmp_path: Path, monkeyp
 
     window._on_preview_failed("Traceback: no camera frame within 2 s")
 
+    flush_background_writes()  # the log is written off the GUI thread
     log = (settings_root() / "logs" / "dbf-errors.log").read_text(encoding="utf-8")
     assert "Preview failed" in log and "no camera frame within 2 s" in log
 
@@ -2613,6 +2615,7 @@ def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
     assert "committed frames" in message and "Every frame" not in message
     dump = window._stop_watchdog.path
     assert dump is not None and dump.exists() and str(dump) in message
+    flush_background_writes()  # the log is written off the GUI thread
     errors = (dump.parent / "dbf-errors.log").read_text(encoding="utf-8")
     assert "Stop overdue" in errors and str(spool) in errors
     window._thread = None
@@ -2743,6 +2746,7 @@ def test_error_hook_logs_slot_exceptions_and_tells_the_operator(
         sys.excepthook(*sys.exc_info())
 
     assert "display went wrong" in window.statusBar().currentMessage()
+    flush_background_writes()  # the log is written off the GUI thread
     log = (settings_root() / "logs" / "dbf-errors.log").read_text(encoding="utf-8")
     assert "Unexpected error" in log and "display went wrong" in log
 
@@ -2825,6 +2829,7 @@ def test_a_failed_recovery_is_logged_in_full(qtbot, tmp_path: Path) -> None:
 
     assert "SpoolError: damaged chunk" in dialog.status.text()
     assert str(error_log_path()) in dialog.status.text()
+    flush_background_writes()  # the log is written off the GUI thread
     logged = error_log_path().read_text(encoding="utf-8")
     assert "Spool recovery failed" in logged and "File x, line 1" in logged
 
@@ -2836,6 +2841,7 @@ def test_the_error_log_is_rotated_when_it_grows_large(monkeypatch) -> None:
     for index in range(5):
         error_log.log_failure(f"failure {index}", "x" * 60)
 
+    flush_background_writes()
     path = error_log.error_log_path()
     older = path.with_name(error_log.ERROR_LOG_NAME + ".1")
     assert older.exists() and path.exists()
