@@ -662,3 +662,42 @@ def test_renaming_refuses_an_existing_target_and_keeps_both(
     target.unlink()
     _rename_without_replacing(source, target)
     assert target.read_bytes() == b"validated" and not source.exists()
+
+
+def test_event_tables_that_grow_with_the_recording_are_written_column_wise(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # Per-row add_row for TTL edges, marks and dropped frames dominated saving long
+    # recordings: 20 000 edges into nine files took 110 s instead of 45 s (0.4.98).
+    from pynwb.file import EventsTable
+
+    from driftless_photometry.domain import DroppedFrameEvent, EventMark, TTLEdge
+
+    config, data, frames = _golden_data(tmp_path, raw_capture=False)
+    golden_edges = len(data.ttl_edges)
+    data.ttl_edges.extend(
+        TTLEdge(
+            0.01 * i, 10_000 * i, 1, "lick", "rising" if i % 2 == 0 else "falling", i % 2 == 0, i
+        )
+        for i in range(10)
+    )
+    data.event_marks.append(EventMark(0.02, "Tone", "button", "", duration_s=1.5))
+    data.dropped_frames.append(DroppedFrameEvent(0.03, 3, 5, 2, "sequence_gap"))
+    rows: list[str] = []
+    real_add_row = EventsTable.add_row
+
+    def counting_add_row(self, *args, **kwargs):
+        rows.append(self.name)
+        return real_add_row(self, *args, **kwargs)
+
+    monkeypatch.setattr(EventsTable, "add_row", counting_add_row)
+    reports = write_session_nwbs(config, data, calibration_image=frames[0])
+
+    assert set(rows) <= {"system_events"}  # a handful of lifecycle rows only
+    with NWBHDF5IO(reports[0].path, mode="r", load_namespaces=True) as io:
+        events = io.read().events
+        assert len(events["ttl_edges"]) == golden_edges + 10
+        marks = events["event_marks"]
+        assert marks["duration"].data[:].tolist() == [1.5]
+        assert marks["duration"].description.startswith("The duration of each event")
+        assert events["dropped_frame_events"]["missing_count"].data[:].tolist() == [2]
