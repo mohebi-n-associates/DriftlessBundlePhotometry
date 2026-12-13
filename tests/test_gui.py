@@ -270,9 +270,9 @@ def test_gui_offers_only_custom_and_rwd_systems(qtbot, tmp_path: Path) -> None:
     assert window.backend_badge.text() == "RWD hardware"
     assert window.preview_button.isEnabled()
     assert not window.start_button.isEnabled()
-    assert "no fail-safe" in window.rwd_safety_label.text()
-    assert "power switch" in window.rwd_safety_label.text()
-    assert window.rwd_safety_label.isVisible()
+    assert "no fail-safe" in window.rwd_group.safety_label.text()
+    assert "power switch" in window.rwd_group.safety_label.text()
+    assert window.rwd_group.safety_label.isVisible()
     assert window.tabs.isTabVisible(2)
     assert not window.camera_calibration_group.isHidden()
     assert not window.calibration_panel_cam2.isHidden()
@@ -303,8 +303,8 @@ def test_gui_round_trips_rwd_port_and_ttl_outputs(qtbot, tmp_path: Path) -> None
 
     assert window.source_combo.currentData() == "rwd"
     assert restored.source == source
-    window.rwd_output_checks[2].setChecked(False)
-    window.rwd_port_combo.setCurrentIndex(0)
+    window.rwd_group.output_checks[2].setChecked(False)
+    window.rwd_group.port_combo.setCurrentIndex(0)
     assert window._build_config().source == RWDSourceConfig()
 
 
@@ -323,7 +323,7 @@ def test_gui_edits_tests_and_fires_ttl_output_programs(qtbot, tmp_path: Path, mo
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
 
     dialog = OutputProgramDialog(
-        window._rwd_output_programs[2],
+        window.rwd_group.programs[2],
         fibers=[("fiber_01", "Fiber 1")],
         wavelengths=[Wavelength.GREEN_470],
     )
@@ -342,7 +342,9 @@ def test_gui_edits_tests_and_fires_ttl_output_programs(qtbot, tmp_path: Path, mo
     assert dialog.output().dff_trigger.threshold_percent == 8.0
 
     window.apply_output_program(program)
-    assert "laser: 10 Hz, 10 ms · manual · 10 s program" in window.rwd_output_summaries[2].text()
+    assert (
+        "laser: 10 Hz, 10 ms · manual · 10 s program" in window.rwd_group.output_summaries[2].text()
+    )
     assert window._build_config().source.ttl_outputs == (program,)
     assert list(window.output_fire_buttons) == [2]
     assert not window.output_fire_buttons[2].isEnabled()
@@ -435,7 +437,7 @@ def test_gui_previews_and_records_rwd_hardware(qtbot, tmp_path: Path) -> None:
     assert window.start_button.isEnabled()
     benches[-1].assert_all_off()
 
-    window.warmup_check.setChecked(False)  # the warm-up reminder has its own test
+    window.rwd_group.warmup_check.setChecked(False)  # the warm-up reminder has its own test
     from driftless_photometry.power import KeepAwake
 
     states: list[int] = []
@@ -970,8 +972,10 @@ def test_gui_device_check_shows_each_device(qtbot, tmp_path: Path) -> None:
     qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
 
     assert len(calls) == 1
-    assert window.device_labels["controller"].text().startswith("✓ Controller: R821 on COM3")
-    assert window.device_labels["camera2"].property("state") == "failed"
+    assert (
+        window.rwd_group.device_labels["controller"].text().startswith("✓ Controller: R821 on COM3")
+    )
+    assert window.rwd_group.device_labels["camera2"].property("state") == "failed"
     assert window.last_device_report is not None and not window.last_device_report.ok
     assert window.live_button.isEnabled()
 
@@ -1045,7 +1049,7 @@ def test_gui_live_view_warms_up_the_leds_before_recording(
     )
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    assert "LEDs cold" in window.warmup_label.text()
+    assert "LEDs cold" in window.rwd_group.warmup_label.text()
 
     # Cold LEDs: the reminder appears and "No" leaves recording unstarted.
     window._preview_signature = window._configuration_signature(window._build_config())
@@ -1057,10 +1061,10 @@ def test_gui_live_view_warms_up_the_leds_before_recording(
     qtbot.waitUntil(lambda: window._warmup.leds_are_on, timeout=WAIT_MS)
     clock[0] += 120
     window._update_warmup_label()
-    assert "Warming up: 2:00 of 5:00" in window.warmup_label.text()
+    assert "Warming up: 2:00 of 5:00" in window.rwd_group.warmup_label.text()
     clock[0] += 180
     window._update_warmup_label()
-    assert window.warmup_label.text().startswith("✓ LEDs warmed up")
+    assert window.rwd_group.warmup_label.text().startswith("✓ LEDs warmed up")
     window.stop_recording()
     qtbot.waitUntil(lambda: window._thread is None, timeout=WAIT_MS)
     assert not window._warmup.leds_are_on
@@ -1070,7 +1074,7 @@ def test_gui_live_view_warms_up_the_leds_before_recording(
     assert window._confirm_warmup() and not asked
     clock[0] += 200
     assert not window._confirm_warmup() and asked
-    window.warmup_check.setChecked(False)
+    window.rwd_group.warmup_check.setChecked(False)
     assert window._confirm_warmup()
 
 
@@ -1397,7 +1401,7 @@ def test_gui_measures_led_power_after_asking(qtbot, tmp_path: Path, monkeypatch)
     qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
 
     assert events == [[410, 470, 560], "closed"]
-    assert "470 nm at 5 %: 0.123 mW" in window.power_label.text()
+    assert "470 nm at 5 %: 0.123 mW" in window.rwd_group.power_label.text()
     assert window.last_power_readings[0].power_mw == 0.123
     assert window._warmup.warm_s() >= 0 and not window._warmup.leds_are_on
 
@@ -2731,7 +2735,7 @@ def test_a_cancelled_led_power_measurement_turns_the_warm_up_clock_off(
     qtbot.waitUntil(lambda: window._device_thread is None, timeout=WAIT_MS)
 
     assert not window._warmup.leds_are_on
-    assert window.power_label.text() == "Measurement cancelled"
+    assert window.rwd_group.power_label.text() == "Measurement cancelled"
 
 
 @pytest.mark.parametrize("operation", ["preview", "live"])

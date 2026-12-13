@@ -137,7 +137,7 @@ from .choice_combo import ChoiceCombo
 from .crosstalk import CrosstalkDialog
 from .error_log import log_failure
 from .gc_thread import install_main_thread_gc
-from .output_program import OutputProgramDialog, describe_program
+from .output_program import OutputProgramDialog
 from .plot_interaction import (
     ScrollableTraceWorkspace,
     SecondaryTraceViewBox,
@@ -146,6 +146,7 @@ from .plot_interaction import (
     disable_si_prefix,
 )
 from .preferences import CHECK_UPDATES_AT_STARTUP, load_preference, save_preference
+from .rwd_panel import RWDHardwarePanel
 from .slots import button_slot, slot
 from .stop_watchdog import STOP_WATCHDOG_S, StopWatchdog
 from .theme import PLOT_COLORS, load_theme, save_theme, stylesheet
@@ -159,7 +160,7 @@ from .trace_display import (
 )
 from .trace_markers import ShadedSpansItem, VerticalLinesItem
 from .trace_model import DFF_MODES, TraceStore, TraceView
-from .warmup import WARMUP_COOLDOWN_S, LEDWarmup, format_minutes
+from .warmup import LEDWarmup, format_minutes
 from .wheel_guard import install_wheel_guard
 from .worker import (
     AcquisitionWorker,
@@ -224,13 +225,6 @@ _RWD_MODE_HINT = (
     "without RWD's software. Wavelengths are derived from camera identity and the LED "
     "cycle after each sequencer start, and every exposure is marked phase-derived."
 )
-_RWD_SAFETY_WARNING = (
-    "The RWD unit has no fail-safe: if DBF stops unexpectedly or its USB cable is "
-    "unplugged, the LEDs stay on. DBF switches them off whenever it can; otherwise use "
-    "the unit's power switch. Keep the fiber on its target or capped and never look "
-    "into it."
-)
-_RWD_AUTO_PORT = "Auto: the only FTDI port"
 _MAX_GAIN_DB = 48.0
 _RWD_ROI_DIAMETER_PX = (40.0, 544.0)
 """OFRS's ROI diameter range on the 728 x 544 RWD cameras."""
@@ -453,12 +447,7 @@ class MainWindow(QMainWindow):
         self._power_measurer = power_measurer
         self.last_power_readings: tuple = ()
         self.last_output_test: str | None = None
-        self._rwd_output_programs = {
-            port: RWDTTLOutputConfig(port=port, frequency_hz=10.0, pulse_width_ms=10)
-            for port in range(1, 5)
-        }
         self._warmup = LEDWarmup(clock=clock)
-        self._warmup_announced = False
         self._operation_uses_leds = False
         if device_checker is None:
             from driftless_photometry.hardware.rwd_devices import check_rwd_devices
@@ -1091,135 +1080,16 @@ class MainWindow(QMainWindow):
         self.raw_checkbox.toggled.connect(self._invalidate_preview)
         return page
 
-    def _build_rwd_group(self) -> QGroupBox:
-        group = QGroupBox("RWD hardware")
-        layout = QVBoxLayout(group)
-        self.rwd_safety_label = QLabel(_RWD_SAFETY_WARNING)
-        self.rwd_safety_label.setObjectName("safetyWarning")
-        self.rwd_safety_label.setWordWrap(True)
-        layout.addWidget(self.rwd_safety_label)
-        devices_title = QLabel("DEVICES")
-        devices_title.setObjectName("eyebrow")
-        layout.addWidget(devices_title)
-        self.device_labels: dict[str, QLabel] = {}
-        for key, name in (
-            ("controller", "Controller"),
-            ("camera1", "Camera 1 (410/470 nm)"),
-            ("camera2", "Camera 2 (560 nm)"),
-        ):
-            label = QLabel(f"• {name}: not checked yet")
-            label.setObjectName("deviceStatus")
-            label.setProperty("state", "unknown")
-            label.setWordWrap(True)
-            layout.addWidget(label)
-            self.device_labels[key] = label
-        self.check_devices_button = QPushButton("Check devices")
-        self.check_devices_button.setToolTip(
-            "Connect to the controller and list the cameras; no LED is switched on"
-        )
-        self.check_devices_button.clicked.connect(self.start_device_check)
-        layout.addWidget(self.check_devices_button)
-        power_title = QLabel("LED POWER")
-        power_title.setObjectName("eyebrow")
-        layout.addWidget(power_title)
-        self.measure_power_button = QPushButton("Measure power")
-        self.measure_power_button.setToolTip(
-            "Light each enabled LED alone at its set power and read a Thorlabs PM100 or "
-            "PM400 meter; point the fiber at the meter's sensor first"
-        )
-        self.measure_power_button.clicked.connect(self.start_power_measurement)
-        layout.addWidget(self.measure_power_button)
-        self.power_label = QLabel("Not measured yet")
-        self.power_label.setObjectName("hint")
-        self.power_label.setWordWrap(True)
-        layout.addWidget(self.power_label)
-        warmup_title = QLabel("LED WARM-UP")
-        warmup_title.setObjectName("eyebrow")
-        layout.addWidget(warmup_title)
-        self.warmup_label = QLabel()
-        self.warmup_label.setObjectName("deviceStatus")
-        self.warmup_label.setWordWrap(True)
-        layout.addWidget(self.warmup_label)
-        self.warmup_check = QCheckBox(
-            f"Remind me before recording with less than "
-            f"{format_minutes(self._warmup.required_s)} of warm-up"
-        )
-        self.warmup_check.setChecked(True)
-        self.warmup_check.setToolTip(
-            "RWD recommends running the LEDs for 5 minutes before recording so their "
-            "output settles; Live view counts as warm-up"
-        )
-        layout.addWidget(self.warmup_check)
-        self._warmup_timer = QTimer(self)
-        self._warmup_timer.setInterval(1000)
-        self._warmup_timer.timeout.connect(self._update_warmup_label)
-        self._warmup_timer.start()
-        self._update_warmup_label()
-        form = QFormLayout()
-        port_row = QWidget()
-        port_layout = QHBoxLayout(port_row)
-        port_layout.setContentsMargins(0, 0, 0, 0)
-        self.rwd_port_combo = QComboBox()
-        self.rwd_port_combo.setEditable(True)
-        self.rwd_port_combo.setToolTip(
-            "The COM port Windows created for the controller's FTDI USB bridge"
-        )
-        self.rwd_port_refresh = QPushButton("Refresh")
-        self.rwd_port_refresh.clicked.connect(self._refresh_rwd_ports)
-        port_layout.addWidget(self.rwd_port_combo, stretch=1)
-        port_layout.addWidget(self.rwd_port_refresh)
-        form.addRow("Controller port", port_row)
-        self.rwd_allow_firmware_check = QCheckBox("Allow unvalidated controller firmware")
-        self.rwd_allow_firmware_check.setToolTip(
-            "DBF derives each frame's wavelength from rules measured on controller "
-            "firmware 2.0.0. Tick this only to drive other firmware, and validate the rig "
-            "with it before recording animals."
-        )
-        self.rwd_allow_firmware_check.toggled.connect(self._invalidate_preview)
-        form.addRow("", self.rwd_allow_firmware_check)
-        layout.addLayout(form)
-        outputs_title = QLabel("TTL OUTPUT PULSE TRAINS")
-        outputs_title.setObjectName("eyebrow")
-        layout.addWidget(outputs_title)
-        outputs = QGridLayout()
-        outputs.setColumnStretch(1, 1)
-        self.rwd_output_checks: dict[int, QCheckBox] = {}
-        self.rwd_output_summaries: dict[int, QLabel] = {}
-        self.rwd_output_test_buttons: dict[int, QPushButton] = {}
-        for row, port in enumerate(range(1, 5)):
-            check = QCheckBox(f"Output {port}")
-            summary = QLabel()
-            summary.setObjectName("hint")
-            summary.setWordWrap(True)
-            edit_button = QPushButton("Edit…")
-            edit_button.setToolTip("Set the pulse train, its trigger, timing, steps and repeats")
-            edit_button.clicked.connect(button_slot(edit_button, self.edit_output_program, port))
-            test_button = QPushButton("Test")
-            test_button.setToolTip(
-                "Drive this output's pulse train for 1 s with the LEDs off; anything "
-                "connected to it, such as a laser, is driven too"
-            )
-            test_button.clicked.connect(button_slot(test_button, self.start_output_test, port))
-            for column, widget in enumerate((check, summary, edit_button, test_button)):
-                outputs.addWidget(widget, row, column)
-            check.toggled.connect(self._invalidate_preview)
-            check.toggled.connect(self._rebuild_marker_buttons)
-            self.rwd_output_checks[port] = check
-            self.rwd_output_summaries[port] = summary
-            self.rwd_output_test_buttons[port] = test_button
-        layout.addLayout(outputs)
-        self._refresh_output_summaries()
-        self.rwd_status_label = QLabel(
-            "Preview connects to the controller and cameras, switches the LEDs on for a "
-            "few frames, and switches everything off again. Run it with the fiber on its "
-            "target."
-        )
-        self.rwd_status_label.setObjectName("hint")
-        self.rwd_status_label.setWordWrap(True)
-        layout.addWidget(self.rwd_status_label)
-        self._refresh_rwd_ports()
-        self.rwd_port_combo.currentTextChanged.connect(self._invalidate_preview)
-        return group
+    def _build_rwd_group(self) -> RWDHardwarePanel:
+        panel = RWDHardwarePanel(self._warmup)
+        panel.check_devices_requested.connect(self.start_device_check)
+        panel.measure_power_requested.connect(self.start_power_measurement)
+        panel.edit_output_requested.connect(self.edit_output_program)
+        panel.test_output_requested.connect(self.start_output_test)
+        panel.settings_changed.connect(self._invalidate_preview)
+        panel.outputs_changed.connect(self._rebuild_marker_buttons)
+        panel.warmed_up.connect(self._announce_warm_leds)
+        return panel
 
     def start_device_check(self) -> None:
         if self._device_thread is not None or self._thread is not None:
@@ -1229,9 +1099,7 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(config.source, RWDSourceConfig):
             return
-        for label in self.device_labels.values():
-            label.setText(label.text().split(":")[0] + ": checking…")
-            self._set_device_state(label, "unknown")
+        self.rwd_group.show_devices_checking()
         worker = DeviceCheckWorker(config, self._device_checker)
         thread = start_worker_thread(
             self,
@@ -1251,14 +1119,7 @@ class MainWindow(QMainWindow):
 
     def _on_devices_checked(self, report) -> None:
         self.last_device_report = report
-        keys = ("controller", "camera1", "camera2")
-        for key, device in zip(keys, report.devices, strict=True):
-            mark = "✓" if device.ok else ("✗" if device.needed else "·")
-            self.device_labels[key].setText(f"{mark} {device.name}: {device.detail}")
-            self._set_device_state(
-                self.device_labels[key],
-                "ok" if device.ok else ("failed" if device.needed else "unknown"),
-            )
+        self.rwd_group.show_device_report(report)
         self.statusBar().showMessage(
             "RWD controller and cameras found"
             if report.ok
@@ -1267,9 +1128,7 @@ class MainWindow(QMainWindow):
 
     def _on_device_check_failed(self, traceback_text: str) -> None:
         self._log_failure("Device check failed", traceback_text)
-        for label in self.device_labels.values():
-            label.setText(label.text().split(":")[0] + ": check failed")
-            self._set_device_state(label, "failed")
+        self.rwd_group.show_device_check_failed()
         self._show_failure("Device check failed", traceback_text)
 
     def _on_device_thread_finished(self) -> None:
@@ -1279,74 +1138,6 @@ class MainWindow(QMainWindow):
         if self._close_pending:
             QTimer.singleShot(0, self.close)
 
-    @staticmethod
-    def _set_device_state(label: QLabel, state: str) -> None:
-        label.setProperty("state", state)
-        label.style().unpolish(label)
-        label.style().polish(label)
-
-    def _refresh_rwd_ports(self) -> None:
-        current = self._rwd_port()
-        try:
-            from driftless_photometry.hardware import candidate_rwd_ports
-
-            ports = candidate_rwd_ports()
-        except Exception:
-            ports = ()
-        blocker = QSignalBlocker(self.rwd_port_combo)
-        self.rwd_port_combo.clear()
-        self.rwd_port_combo.addItem(_RWD_AUTO_PORT)
-        for port in ports:
-            self.rwd_port_combo.addItem(port)
-        self._set_rwd_port(current)
-        del blocker
-
-    def _rwd_port(self) -> str | None:
-        if not hasattr(self, "rwd_port_combo"):
-            return None
-        text = self.rwd_port_combo.currentText().strip()
-        return None if not text or text == _RWD_AUTO_PORT else text
-
-    def _set_rwd_port(self, port: str | None) -> None:
-        if port is None:
-            self.rwd_port_combo.setCurrentIndex(0)
-            return
-        index = self.rwd_port_combo.findText(port)
-        if index < 0:
-            self.rwd_port_combo.addItem(port)
-            index = self.rwd_port_combo.count() - 1
-        self.rwd_port_combo.setCurrentIndex(index)
-
-    def _rwd_source_from_controls(self) -> RWDSourceConfig:
-        outputs = tuple(
-            self._rwd_output_programs[port]
-            for port, check in self.rwd_output_checks.items()
-            if check.isChecked()
-        )
-        return RWDSourceConfig(
-            controller_port=self._rwd_port(),
-            ttl_outputs=outputs,
-            allow_unvalidated_firmware=self.rwd_allow_firmware_check.isChecked(),
-        )
-
-    def _apply_rwd_source(self, source: RWDSourceConfig) -> None:
-        self._set_rwd_port(source.controller_port)
-        self.rwd_allow_firmware_check.setChecked(source.allow_unvalidated_firmware)
-        configured = {output.port: output for output in source.ttl_outputs}
-        for port, check in self.rwd_output_checks.items():
-            output = configured.get(port)
-            check.setChecked(output is not None)
-            if output is not None:
-                self._rwd_output_programs[port] = output
-        self._refresh_output_summaries()
-        self._rebuild_marker_buttons()
-
-    def _refresh_output_summaries(self) -> None:
-        for port, summary in self.rwd_output_summaries.items():
-            output = self._rwd_output_programs[port]
-            name = f"{output.label}: " if output.label else ""
-            summary.setText(name + describe_program(output))
-
     def edit_output_program(self, port: int) -> None:
         rois = self._roi_configs_from_controls() if self._roi_items else ()
         fibers = [(roi.fiber_id, f"{roi.label} ({roi.fiber_id})") for roi in rois if roi.enabled]
@@ -1354,17 +1145,13 @@ class MainWindow(QMainWindow):
             wavelength for wavelength, check in self.channel_checks.items() if check.isChecked()
         ]
         dialog = OutputProgramDialog(
-            self._rwd_output_programs[port], fibers=fibers, wavelengths=wavelengths, parent=self
+            self.rwd_group.programs[port], fibers=fibers, wavelengths=wavelengths, parent=self
         )
         if dialog.exec() and dialog.result_output is not None:
             self.apply_output_program(dialog.result_output)
 
     def apply_output_program(self, output: RWDTTLOutputConfig) -> None:
-        self._rwd_output_programs[output.port] = output
-        self.rwd_output_checks[output.port].setChecked(True)
-        self._refresh_output_summaries()
-        self._rebuild_marker_buttons()
-        self._invalidate_preview()
+        self.rwd_group.apply_output_program(output)
 
     def start_output_test(self, port: int) -> None:
         if self._thread is not None or self._device_thread is not None:
@@ -1374,7 +1161,7 @@ class MainWindow(QMainWindow):
             return
         if not isinstance(config.source, RWDSourceConfig):
             return
-        output = self._rwd_output_programs[port]
+        output = self.rwd_group.programs[port]
         answer = QMessageBox.question(
             self,
             f"Test TTL output {port}",
@@ -1457,34 +1244,27 @@ class MainWindow(QMainWindow):
         self._device_worker = worker
         self._set_busy_controls(False)
         self._warmup.leds_on()
-        self.power_label.setText("Measuring…")
+        self.rwd_group.show_power_status("Measuring…")
         self.statusBar().showMessage("Measuring LED power - the LEDs light one at a time")
         thread.start()
 
     def _on_power_measured(self, readings: tuple) -> None:
         self._warmup.leds_off()
         self.last_power_readings = readings
-        self.power_label.setText(
-            "\n".join(
-                f"{reading.wavelength_nm} nm at {reading.set_percent:g} %: "
-                f"{reading.power_mw:.3f} mW (± {reading.spread_mw:.3f})"
-                for reading in readings
-            )
-            + "\nContinuous power at the fiber tip; interleaved recordings average less."
-        )
+        self.rwd_group.show_power_readings(readings)
         self.statusBar().showMessage("LED power measured; every LED is off again")
 
     def _on_power_measurement_cancelled(self, reason: str) -> None:
         # The measurement switches every LED off as it stops; before 0.4.73 a cancel
         # left warm-up credit growing and the label saying "Measuring…".
         self._warmup.leds_off()
-        self.power_label.setText("Measurement cancelled")
+        self.rwd_group.show_power_status("Measurement cancelled")
         self.statusBar().showMessage(f"LED power measurement cancelled: {reason}")
 
     def _on_power_measurement_failed(self, traceback_text: str) -> None:
         self._log_failure("Power measurement failed", traceback_text)
         self._warmup.leds_off()
-        self.power_label.setText("Measurement failed")
+        self.rwd_group.show_power_status("Measurement failed")
         self._show_failure("Power measurement failed", traceback_text)
 
     def _on_output_tested(self, summary: str) -> None:
@@ -2634,10 +2414,9 @@ class MainWindow(QMainWindow):
             self.marker_row.removeWidget(button)
             button.deleteLater()
         self.output_fire_buttons: dict[int, QPushButton] = {}
-        if hasattr(self, "rwd_output_checks") and self._is_rwd_mode():
-            for port, check in self.rwd_output_checks.items():
-                output = self._rwd_output_programs[port]
-                if not check.isChecked() or output.trigger != "manual":
+        if hasattr(self, "rwd_group") and self._is_rwd_mode():
+            for port, output in self.rwd_group.enabled_outputs():
+                if output.trigger != "manual":
                     continue
                 button = QPushButton(f"Fire {output.label or f'output {port}'}")
                 button.setObjectName("attention")
@@ -3212,7 +2991,7 @@ class MainWindow(QMainWindow):
         if profile is CUSTOM_PROFILE:
             self._custom_camera = config.camera
         if isinstance(config.source, RWDSourceConfig):
-            self._apply_rwd_source(config.source)
+            self.rwd_group.apply_source(config.source)
         self._configure_camera_controls(profile)
         self._load_camera_controls(config.camera)
         checks, sliders, _group = self._channel_controls[profile.kind]
@@ -3819,7 +3598,7 @@ class MainWindow(QMainWindow):
         )
         source: CustomSourceConfig | RWDSourceConfig
         if self._is_rwd_mode():
-            source = self._rwd_source_from_controls()
+            source = self.rwd_group.source()
             session_prefix = "rwd"
         else:
             source = CustomSourceConfig()
@@ -4174,7 +3953,7 @@ class MainWindow(QMainWindow):
     def _confirm_warmup(self) -> bool:
         """Ask before recording with cold LEDs; Live view is the way to warm them up."""
 
-        if not self.warmup_check.isChecked() or self._warmup.is_warm:
+        if not self.rwd_group.wants_warmup_reminder():
             return True
         answer = QMessageBox.question(
             self,
@@ -4195,29 +3974,10 @@ class MainWindow(QMainWindow):
             self._update_warmup_label()
 
     def _update_warmup_label(self) -> None:
-        warm = self._warmup.warm_s()
-        required = format_minutes(self._warmup.required_s)
-        if self._warmup.is_warm:
-            text, state = f"✓ LEDs warmed up (on for {format_minutes(warm)})", "ok"
-            if self._warmup.leds_are_on and not self._warmup_announced:
-                self._warmup_announced = True
-                self.statusBar().showMessage(
-                    "The LEDs have warmed up; run the preview, then record"
-                )
-        elif self._warmup.leds_are_on:
-            text, state = f"• Warming up: {format_minutes(warm)} of {required}", "unknown"
-            self._warmup_announced = False
-        elif warm > 0:
-            text, state = (
-                f"• Warm-up paused at {format_minutes(warm)} of {required}; it restarts "
-                f"after {format_minutes(WARMUP_COOLDOWN_S)} off",
-                "unknown",
-            )
-        else:
-            text, state = f"• LEDs cold; run Live view for {required} before recording", ("unknown")
-        if self.warmup_label.text() != text:
-            self.warmup_label.setText(text)
-            self._set_device_state(self.warmup_label, state)
+        self.rwd_group.update_warmup()
+
+    def _announce_warm_leds(self) -> None:
+        self.statusBar().showMessage("The LEDs have warmed up; run the preview, then record")
 
     def _on_live_frame(self, frame: LiveFrame) -> None:
         self._leds_lit()
@@ -5299,12 +5059,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "marker_buttons"):
             self._update_marker_buttons()
         checking = getattr(self, "_device_thread", None) is not None
-        for button in getattr(self, "rwd_output_test_buttons", {}).values():
-            button.setEnabled(not busy and not checking)
-        if hasattr(self, "measure_power_button"):
-            self.measure_power_button.setEnabled(not busy and not checking)
-        if hasattr(self, "check_devices_button"):
-            self.check_devices_button.setEnabled(not busy and not checking)
+        if hasattr(self, "rwd_group"):
+            self.rwd_group.set_busy(busy or checking)
         busy = busy or checking
         live = busy and self._operation_kind == "live"
         previewing = busy and self._operation_kind == "preview"
