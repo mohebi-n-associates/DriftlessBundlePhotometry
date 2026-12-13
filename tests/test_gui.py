@@ -1,4 +1,3 @@
-from array import array
 from pathlib import Path
 
 import numpy as np
@@ -464,8 +463,7 @@ def test_gui_display_smoothing_is_time_based_and_does_not_change_raw_buffer(
     config = demo_config(tmp_path, fiber_count=1)
     window._prepare_trace_curves(config)
     key = (Wavelength.GREEN_470, 0)
-    window._trace_times[key] = array("d", [0.0, 0.1, 0.2])
-    window._trace_values[key] = array("f", [0.0, 10.0, 20.0])
+    window._traces.load(key, [0.0, 0.1, 0.2], [0.0, 10.0, 20.0])
     window._trace_first_s = 0.0
     window._trace_latest_s = 0.2
 
@@ -474,7 +472,7 @@ def test_gui_display_smoothing_is_time_based_and_does_not_change_raw_buffer(
 
     _, displayed = window._curves[key].getData()
     np.testing.assert_allclose(displayed, [0.0, 5.0, 15.0])
-    assert list(window._trace_values[key]) == [0.0, 10.0, 20.0]
+    assert list(window._traces[key].values) == [0.0, 10.0, 20.0]
 
 
 def test_gui_smoothing_reaches_control_fit_dff(qtbot, tmp_path: Path) -> None:
@@ -488,10 +486,8 @@ def test_gui_smoothing_reaches_control_fit_dff(qtbot, tmp_path: Path) -> None:
     noise = np.where(np.arange(len(times)) % 2 == 0, 2.0, -2.0)
     control_key = (Wavelength.CONTROL_405, 0)
     signal_key = (Wavelength.GREEN_470, 0)
-    window._trace_times[control_key] = array("d", times)
-    window._trace_values[control_key] = array("f", slow + noise)
-    window._trace_times[signal_key] = array("d", times)
-    window._trace_values[signal_key] = array("f", 2.0 * slow)
+    window._traces.load(control_key, times, slow + noise)
+    window._traces.load(signal_key, times, 2.0 * slow)
     window._trace_first_s, window._trace_latest_s = 0.0, float(times[-1])
     window._set_trace_horizon(None)
     window.trace_mode_combo.setCurrentIndex(window.trace_mode_combo.findData("dff_fit"))
@@ -750,8 +746,7 @@ def test_gui_dff_normalizes_each_roi_and_wavelength_independently(qtbot, tmp_pat
         Wavelength.RED_565: 10_000.0,
     }
     for wavelength, baseline in baselines.items():
-        window._trace_times[(wavelength, 0)] = array("d", times)
-        window._trace_values[(wavelength, 0)] = array("f", [baseline, baseline, baseline * 1.1])
+        window._traces.load((wavelength, 0), times, [baseline, baseline, baseline * 1.1])
     window._trace_first_s = 0.0
     window._trace_latest_s = 2.0
     window.trace_baseline_spin.setValue(0.5)
@@ -1243,14 +1238,12 @@ def test_gui_dff_control_fit_takes_f0_from_the_fitted_control(qtbot, tmp_path: P
     window._prepare_trace_curves(demo_config(tmp_path, fiber_count=1))
     times = np.arange(0.0, 10.0, 0.1)
     control = 100.0 + 5.0 * np.sin(times)
-    window._trace_times[(405, 0)] = array("d", times)
-    window._trace_values[(405, 0)] = array("f", control)
+    window._traces.load((405, 0), times, control)
     signal_times = times + 0.03
     # Signal = 3 x control + 20, plus a 10 % transient over the last second.
     signal = 3.0 * (100.0 + 5.0 * np.sin(signal_times)) + 20.0
     signal[-10:] *= 1.1
-    window._trace_times[(470, 0)] = array("d", signal_times)
-    window._trace_values[(470, 0)] = array("f", signal)
+    window._traces.load((470, 0), signal_times, signal)
     window._trace_first_s = 0.0
     window._trace_latest_s = float(signal_times[-1])
     window._set_trace_horizon(None)
@@ -1289,9 +1282,8 @@ def _fill_traces(window, swings: dict[int, tuple[float, float]], rows: int) -> N
     times = np.arange(0.0, 10.0, 0.1)
     for wavelength, (level, swing) in swings.items():
         for index in range(rows):
-            window._trace_times[(wavelength, index)] = array("d", times + 0.01 * index)
             values = level * (1 + swing * np.sin(times))
-            window._trace_values[(wavelength, index)] = array("f", values)
+            window._traces.load((wavelength, index), times + 0.01 * index, values)
     window._trace_first_s = 0.0
     window._trace_latest_s = float(times[-1])
     window._set_trace_horizon(None)
@@ -1587,7 +1579,7 @@ def test_gui_live_view_draws_traces_and_roi_readouts(qtbot, tmp_path: Path) -> N
 
     window.start_live_view()
     qtbot.waitUntil(
-        lambda: all(len(window._trace_times[(w, 0)]) >= 2 for w in (410, 470, 560)),
+        lambda: all(len(window._traces[(w, 0)].times) >= 2 for w in (410, 470, 560)),
         timeout=WAIT_MS,
     )
     readout = window.calibration_readouts[1].text()
@@ -1935,9 +1927,9 @@ def test_smoothed_trace_uses_averages_of_thinned_history(qtbot, tmp_path: Path) 
                 for k in range(400)
             ]
         )
-    assert key in window._trace_means  # the history was thinned
-    assert len(window._trace_means[key]) == len(window._trace_times[key])
-    assert sum(window._trace_weights[key]) == pytest.approx(48_000)
+    assert window._traces[key].thinned  # the history was thinned
+    assert len(window._traces[key].means) == len(window._traces[key].times)
+    assert sum(window._traces[key].weights) == pytest.approx(48_000)
 
     window.trace_mode_combo.setCurrentIndex(window.trace_mode_combo.findData("absolute"))
     window.trace_smoothing_spin.setValue(1.0)
@@ -1952,7 +1944,7 @@ def test_smoothed_trace_uses_averages_of_thinned_history(qtbot, tmp_path: Path) 
     window.trace_smoothing_spin.setValue(0.0)
     window._refresh_trace_wavelength(wavelength)
     _, unsmoothed = window._curves[key].getData()
-    assert np.nanmax(unsmoothed) == pytest.approx(max(window._trace_values[key]))
+    assert np.nanmax(unsmoothed) == pytest.approx(max(window._traces[key].values))
 
 
 def test_long_trace_spans_redraw_at_screen_resolution(qtbot, tmp_path: Path) -> None:
@@ -1989,8 +1981,7 @@ def test_dense_traces_draw_thin_without_antialiasing(qtbot, tmp_path: Path) -> N
     window._trace_plot_width_px = lambda: 400.0
     times = np.arange(0.0, 300.0, 0.025)
     for wavelength in window._active_trace_wavelengths:
-        window._trace_times[(wavelength, 0)] = array("d", times)
-        window._trace_values[(wavelength, 0)] = array("f", 100 + np.sin(times))
+        window._traces.load((wavelength, 0), times, 100 + np.sin(times))
     window._trace_first_s, window._trace_latest_s = 0.0, float(times[-1])
 
     window._set_trace_horizon(None)  # 12,000 samples per trace on 400 px
@@ -2330,7 +2321,7 @@ def test_thinned_trace_history_still_draws_and_keeps_real_gaps(qtbot, tmp_path: 
         )
     key = (wavelength, 0)
     assert window._display_aggregated
-    assert window._trace_unthinned_from[key] > restart_s  # the old part was thinned
+    assert window._traces[key].unthinned_from > restart_s  # the old part was thinned
 
     window._set_trace_horizon(None)
     window._refresh_trace_wavelength(wavelength)
@@ -2664,7 +2655,7 @@ def test_gui_skips_undrawable_trace_points_without_dropping_the_batch(
     qtbot.addWidget(window)
     window._prepare_trace_curves(window._build_config())
     fiber = next(iter(window._trace_roi_indices))
-    wavelength = next(key[0] for key in window._trace_times)
+    wavelength = next(key[0] for key in window._traces)
 
     window._append_live_trace_points(
         [
@@ -2676,7 +2667,7 @@ def test_gui_skips_undrawable_trace_points_without_dropping_the_batch(
     )
 
     key = (wavelength, window._trace_roi_indices[fiber])
-    assert list(window._trace_times[key]) == [1.0, 1.2]
+    assert list(window._traces[key].times) == [1.0, 1.2]
     assert window.skipped_display_points == 2
     assert "not drawn" in window.statusBar().currentMessage()
 

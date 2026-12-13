@@ -8,7 +8,6 @@ import threading
 import time
 import traceback
 import weakref
-from array import array
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
@@ -155,18 +154,11 @@ from .timing_diagram import plan_for as timing_plan_for
 from .trace_display import (
     HORIZONS,
     MAX_DISPLAY_POINTS,
-    MAX_HISTORY_POINTS,
-    break_at_gaps,
     compact_duration,
-    compact_history_with_means,
-    downsample_min_max,
-    fitted_control_f0,
-    gap_midpoints,
     refresh_interval_s,
-    rolling_f0_for_display,
-    trailing_mean,
 )
 from .trace_markers import ShadedSpansItem, VerticalLinesItem
+from .trace_model import DFF_MODES, TraceStore, TraceView
 from .warmup import WARMUP_COOLDOWN_S, LEDWarmup, format_minutes
 from .wheel_guard import install_wheel_guard
 from .worker import (
@@ -530,19 +522,8 @@ class MainWindow(QMainWindow):
         self._camera_images_shown: dict[int, int] = {}
         self._last_camera_images: dict[int, np.ndarray] = {}
         self._curves: dict[tuple[int, int], pg.PlotDataItem] = {}
-        self._trace_times: dict[tuple[int, int], array] = {}
+        self._traces = TraceStore()
         self._keep_awake = KeepAwake()
-        # Thinning the display history spreads its old points apart, so pauses there are
-        # found before thinning: the gaps' midpoints, and where unthinned samples begin.
-        self._trace_gaps: dict[tuple[int, int], list[float]] = {}
-        self._trace_unthinned_from: dict[tuple[int, int], float] = {}
-        self._trace_values: dict[tuple[int, int], array] = {}
-        # Once a trace's history is thinned to bucket extremes, each point's average of
-        # the samples it stands for, and how many. Smoothing uses these, so it averages
-        # samples rather than the kept extremes. Unthinned traces have no entry: each
-        # point stands for itself.
-        self._trace_means: dict[tuple[int, int], array] = {}
-        self._trace_weights: dict[tuple[int, int], array] = {}
         self._trace_roi_indices: dict[str, int] = {}
         self._active_trace_wavelengths: tuple[int, ...] = _CUSTOM_TRACE_WAVELENGTHS
         self._active_config: SessionConfig | None = None
@@ -1945,7 +1926,7 @@ class MainWindow(QMainWindow):
             self._trace_titles[row] = title
             plot.setTitle(title, color=PLOT_COLORS[self._theme].title, size="10pt")
             plot.showGrid(x=True, y=True, alpha=0.22)
-            _label_trace_axis(plot, dff=display_mode in _DFF_MODES)
+            _label_trace_axis(plot, dff=display_mode in DFF_MODES)
             # The time axis names its own units; only the bottom row shows its label.
             plot.getAxis("bottom").showLabel(row == len(rois) - 1)
             if row == 0:
@@ -4307,8 +4288,7 @@ class MainWindow(QMainWindow):
         points = []
         for roi, value in zip(rois, extracted.values, strict=True):
             key = (int(frame.wavelength_nm), self._trace_roi_indices[roi.fiber_id])
-            times = self._trace_times.get(key)
-            if times is None or (times and frame.timestamp_s <= times[-1]):
+            if not self._traces.accepts(key, frame.timestamp_s):
                 continue
             points.append(
                 LiveTracePoint(
@@ -4492,12 +4472,7 @@ class MainWindow(QMainWindow):
         self._trace_roi_indices = {
             roi.fiber_id: index for index, roi in enumerate(config.enabled_rois)
         }
-        self._trace_times.clear()
-        self._trace_values.clear()
-        self._trace_means.clear()
-        self._trace_weights.clear()
-        self._trace_gaps.clear()
-        self._trace_unthinned_from.clear()
+        self._traces.reset(self._active_trace_wavelengths, len(config.enabled_rois))
         self._reset_roi_values()
         self._trace_horizon_s = HORIZONS[0][1]
         self._trace_manual_x_range = None
@@ -4525,8 +4500,6 @@ class MainWindow(QMainWindow):
                 else:
                     curve = plot.plot(name=name, pen=pen)
                 self._curves[(wavelength, index)] = curve
-                self._trace_times[(wavelength, index)] = array("d")
-                self._trace_values[(wavelength, index)] = array("f")
         # New curves follow the current mode too: control-fit dF/F hides the control,
         # and dF/F puts red traces on the right axis.
         self._place_red_trace_curves()
@@ -4593,7 +4566,7 @@ class MainWindow(QMainWindow):
     def _dual_trace_axes(self) -> bool:
         """Whether red traces use the right axis: only in dF/F, not absolute counts."""
 
-        return self.trace_mode_combo.currentData() in _DFF_MODES
+        return self.trace_mode_combo.currentData() in DFF_MODES
 
     def _place_red_trace_curves(self) -> None:
         """Move each red trace to the right axis in dF/F, and to the left otherwise."""
@@ -4639,7 +4612,7 @@ class MainWindow(QMainWindow):
         color = _WAVELENGTH_COLORS[wavelength]
         axis = plot.getAxis("right")
         disable_si_prefix(axis)
-        dff = self.trace_mode_combo.currentData() in _DFF_MODES
+        dff = self.trace_mode_combo.currentData() in DFF_MODES
         plot.setLabel(
             "right",
             f"{wavelength} nm" + (" dF/F" if dff else " intensity"),
@@ -4659,7 +4632,7 @@ class MainWindow(QMainWindow):
 
     def _apply_trace_mode(self, *_args: object) -> None:
         mode = self.trace_mode_combo.currentData()
-        is_dff = mode in _DFF_MODES
+        is_dff = mode in DFF_MODES
         self.trace_baseline_spin.setEnabled(is_dff)
         self.trace_baseline_hint.setEnabled(is_dff)
         self._update_trace_baseline_hint()
@@ -4730,112 +4703,13 @@ class MainWindow(QMainWindow):
             return
         start_s, stop_s = visible
         budget = self._trace_point_budget()
+        view = self._trace_view()
         for index in range(self._trace_roi_count):
             key = (wavelength, index)
-            time_buffer = self._trace_times[key]
-            if not time_buffer:
+            rendered = self._traces.render(key, start_s, stop_s, view, max_points=budget)
+            if rendered is None:
                 continue
-            times = np.frombuffer(time_buffer, dtype=np.float64)
-            first_index = int(np.searchsorted(times, start_s, side="left"))
-            stop_index = int(np.searchsorted(times, stop_s, side="right"))
-            selected_times = times[first_index:stop_index]
-            if first_index >= stop_index:
-                self._curves[key].setData([], [])
-                continue
-            smoothing_window_s = self.trace_smoothing_spin.value()
-            smoothing = smoothing_window_s > 0
-            # Smoothed views average samples, so thinned history contributes its bucket
-            # averages; unsmoothed views show the kept extremes, so brief peaks stay.
-            all_values, weights = self._trace_history(key, averages=smoothing)
-            if smoothing:
-                smoothing_start_s = times[first_index] - smoothing_window_s
-                smoothing_start = int(np.searchsorted(times, smoothing_start_s, side="left"))
-                smoothed = trailing_mean(
-                    times[smoothing_start:stop_index],
-                    all_values[smoothing_start:stop_index],
-                    window_s=smoothing_window_s,
-                    weights=None if weights is None else weights[smoothing_start:stop_index],
-                )
-                values = smoothed[first_index - smoothing_start :]
-            else:
-                values = all_values[first_index:stop_index]
-            mode = self.trace_mode_combo.currentData()
-            control = self._trace_control_wavelength()
-            fitted_f0 = None
-            if mode == "dff_fit" and control is not None and wavelength != control:
-                if smoothing_window_s > 0:
-                    # F0 follows the raw control sample by sample, so it is smoothed
-                    # like the signal; otherwise control noise passes straight into dF/F.
-                    lead_times = times[smoothing_start:stop_index]
-                    lead_f0 = self._fitted_f0(
-                        control, index, times, all_values, lead_times, means=True
-                    )
-                    fitted_f0 = (
-                        None
-                        if lead_f0 is None
-                        else trailing_mean(
-                            lead_times,
-                            lead_f0,
-                            window_s=smoothing_window_s,
-                            weights=None
-                            if weights is None
-                            else weights[smoothing_start:stop_index],
-                        )[first_index - smoothing_start :]
-                    )
-                else:
-                    fitted_f0 = self._fitted_f0(control, index, times, all_values, selected_times)
-                if fitted_f0 is None:
-                    values = np.full(len(values), np.nan, dtype=np.float64)
-                else:
-                    with np.errstate(divide="ignore", invalid="ignore"):
-                        values = (values.astype(np.float64) - fitted_f0) / fitted_f0 * 100.0
-                    values[~np.isfinite(values)] = np.nan
-            elif mode == "dff_rolling":
-                window_s = self.trace_baseline_spin.value()
-                # Only the visible span and one window before it can affect what is shown.
-                low = int(np.searchsorted(times, selected_times[0] - window_s, side="left"))
-                f0 = rolling_f0_for_display(
-                    times[low:stop_index], all_values[low:stop_index], window_s, selected_times
-                )
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    values = (values.astype(np.float64) - f0) / f0 * 100.0
-                values[~np.isfinite(values)] = np.nan
-            elif mode in _DFF_MODES:
-                baseline_stop_s = times[0] + self.trace_baseline_spin.value()
-                baseline_stop = max(1, int(np.searchsorted(times, baseline_stop_s, side="right")))
-                baseline_values = (
-                    trailing_mean(
-                        times[:baseline_stop],
-                        all_values[:baseline_stop],
-                        window_s=smoothing_window_s,
-                        weights=None if weights is None else weights[:baseline_stop],
-                    )
-                    if smoothing_window_s > 0
-                    else all_values[:baseline_stop]
-                )
-                finite = baseline_values[np.isfinite(baseline_values)]
-                baseline = float(np.median(finite)) if len(finite) else np.nan
-                if np.isfinite(baseline) and abs(baseline) > np.finfo(np.float32).eps:
-                    values = (values.astype(np.float64) - baseline) / baseline * 100.0
-                else:
-                    values = np.full(len(values), np.nan, dtype=np.float64)
-            display_times, display_values = downsample_min_max(
-                selected_times,
-                values,
-                first_index=first_index,
-                max_points=budget,
-            )
-            # A restart or other pause leaves a break in the line, not a straight join.
-            unthinned_from = self._trace_unthinned_from.get(key, -np.inf)
-            unthinned = selected_times[
-                int(np.searchsorted(selected_times, unthinned_from, side="left")) :
-            ]
-            display_times, display_values = break_at_gaps(
-                unthinned,
-                display_times,
-                display_values,
-                known_gaps_s=np.asarray(self._trace_gaps.get(key, ())),
-            )
+            display_times, display_values = rendered
             self._curves[key].setData(
                 display_times,
                 display_values,
@@ -4854,43 +4728,13 @@ class MainWindow(QMainWindow):
                 return control
         return None
 
-    def _fitted_f0(
-        self,
-        control: int,
-        index: int,
-        times: np.ndarray,
-        values: np.ndarray,
-        at_times: np.ndarray,
-        *,
-        means: bool = False,
-    ) -> np.ndarray | None:
-        key = (control, index)
-        control_times = self._trace_times.get(key)
-        if not control_times:
-            return None
-        return fitted_control_f0(
-            times,
-            values,
-            np.frombuffer(control_times, dtype=np.float64),
-            self._trace_history(key, averages=means)[0],
-            at_times,
+    def _trace_view(self) -> TraceView:
+        return TraceView(
+            mode=self.trace_mode_combo.currentData(),
+            smoothing_s=self.trace_smoothing_spin.value(),
+            baseline_s=self.trace_baseline_spin.value(),
+            control_nm=self._trace_control_wavelength(),
         )
-
-    def _trace_history(
-        self, key: tuple[int, int], *, averages: bool
-    ) -> tuple[np.ndarray, np.ndarray | None]:
-        """A trace's display values, and how many samples each stands for (None: one).
-
-        ``averages`` gives each thinned point its bucket's average, for smoothed views;
-        otherwise thinned points are the bucket extremes, so brief peaks stay visible.
-        """
-
-        if averages and key in self._trace_means:
-            return (
-                np.frombuffer(self._trace_means[key], dtype=np.float32),
-                np.frombuffer(self._trace_weights[key], dtype=np.float32),
-            )
-        return np.frombuffer(self._trace_values[key], dtype=np.float32), None
 
     def _refresh_all_trace_curves(self) -> None:
         for wavelength in self._active_trace_wavelengths:
@@ -5028,8 +4872,7 @@ class MainWindow(QMainWindow):
             # the display, silently in the packaged app. Recorded data are unaffected.
             roi_index = self._trace_roi_indices.get(point.fiber_id)
             key = (point.wavelength_nm, roi_index)
-            times = self._trace_times.get(key)
-            if roi_index is None or times is None or (times and point.timestamp_s <= times[-1]):
+            if roi_index is None or not self._traces.accepts(key, point.timestamp_s):
                 skipped += 1
                 continue
             self._signal_monitor.add(roi_index, point.wavelength_nm, point.timestamp_s, point.value)
@@ -5041,11 +4884,7 @@ class MainWindow(QMainWindow):
                 if self._snr_first_s is None:
                     self._snr_first_s = point.timestamp_s
             latest_s = max(latest_s, point.timestamp_s)
-            times.append(point.timestamp_s)
-            self._trace_values[key].append(point.value)
-            if key in self._trace_means:
-                self._trace_means[key].append(point.value)
-                self._trace_weights[key].append(1.0)
+            thinned = self._traces.append(key, point.timestamp_s, point.value)
             window = self._roi_value_window.setdefault(
                 (point.wavelength_nm, point.fiber_id), [0.0, 0]
             )
@@ -5053,26 +4892,8 @@ class MainWindow(QMainWindow):
             window[1] += 1
             if not self._roi_value_timer.isActive():
                 self._roi_value_timer.start()
-            if len(times) > MAX_HISTORY_POINTS:
+            if thinned:
                 self._display_aggregated = True
-                history = np.frombuffer(times, dtype=np.float64)
-                unthinned_from = self._trace_unthinned_from.get(key, -np.inf)
-                unthinned = history[int(np.searchsorted(history, unthinned_from, side="left")) :]
-                self._trace_gaps.setdefault(key, []).extend(gap_midpoints(unthinned).tolist())
-                values = np.asarray(self._trace_values[key])
-                x, y, means, weights = compact_history_with_means(
-                    np.asarray(times),
-                    values,
-                    np.asarray(self._trace_means.get(key, values)),
-                    np.asarray(self._trace_weights.get(key, np.ones(len(values)))),
-                    MAX_HISTORY_POINTS // 2,
-                )
-                # Compaction keeps the newest sample, so samples after it are unthinned.
-                self._trace_unthinned_from[key] = float(x[-1])
-                self._trace_times[key] = array("d", x)
-                self._trace_values[key] = array("f", y)
-                self._trace_means[key] = array("f", means)
-                self._trace_weights[key] = array("f", weights)
                 self.frame_counter.setToolTip(
                     "Display history uses bucket extrema. Live dF/F "
                     "is approximate; original samples remain in the NWB."
@@ -5113,12 +4934,11 @@ class MainWindow(QMainWindow):
             self._set_all_trace_x_ranges(*visible)
             self._last_trace_range_s = self._trace_latest_s
         for wavelength_nm in affected_wavelengths:
-            latest = max(
-                self._trace_times[(wavelength_nm, index)][-1]
-                for index in range(self._trace_roi_count)
-                if self._trace_times[(wavelength_nm, index)]
-            )
-            if latest - self._last_trace_render_s[wavelength_nm] >= interval_s:
+            latest = self._traces.latest_s(wavelength_nm)
+            if (
+                latest is not None
+                and latest - self._last_trace_render_s[wavelength_nm] >= interval_s
+            ):
                 self._refresh_trace_wavelength(wavelength_nm)
                 self._last_trace_render_s[wavelength_nm] = latest
 
@@ -5598,7 +5418,6 @@ _MARKER_ROWS = 4
 """Marker rows shown in setup; settings files may define markers for keys up to 9."""
 _TTL_EVENT_ROWS = 4
 
-_DFF_MODES = frozenset({"dff", "dff_fit", "dff_rolling"})
 
 _TRACE_ROW_HEIGHT_PX = 230
 """Height of one ROI's live trace row; rows beyond the visible area scroll."""

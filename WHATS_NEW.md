@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.86 - 2026-12-13
+
+### Changed
+
+- The live trace history, its thinning and every dF/F mode now live in a Qt-free
+  `TraceStore` (`gui/trace_model.py`) with its own headless tests. The main window only
+  draws what it returns. Nothing changes for the operator. Part of splitting the main
+  window (audit G8).
+
 ## 0.4.85 - 2026-12-13
 
 ### Changed
