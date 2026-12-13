@@ -1,5 +1,6 @@
 import gc
 
+from driftless_photometry.gui.background_io import flush_background_writes
 from driftless_photometry.gui.gc_thread import (
     BURST_FACTOR,
     INTERVAL_MS,
@@ -80,5 +81,6 @@ def test_a_long_stall_reaches_the_error_log(qtbot, tmp_path) -> None:
     assert not error_log_path().exists()
     collector.stalled.emit(GUI_STALL_LOG_S + 2.0)
 
+    flush_background_writes()  # the log is written off the GUI thread
     log = error_log_path().read_text(encoding="utf-8")
     assert "Window unresponsive" in log and f"{GUI_STALL_LOG_S + 2.0:.1f} s" in log
