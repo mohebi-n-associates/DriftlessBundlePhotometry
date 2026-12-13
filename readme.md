@@ -1,6 +1,6 @@
 # Driftless Bundle Photometry
 
-**Version 0.4.93** · [What's new](WHATS_NEW.md)
+**Version 0.4.94** · [What's new](WHATS_NEW.md)
 
 Driftless Bundle Photometry (DBF) records multichannel fiber photometry from a camera
 imaging the face of a fiber bundle. It interleaves the excitation LEDs, measures each
@@ -166,7 +166,9 @@ acquisition or recovery.
 The installer is self-contained: Python, Qt, the NWB libraries, the Allied Vision
 camera API (`vmbpy`), the serial library for the controller, and the VISA library for
 power meters are all inside it. It runs the simulator straight away. For RWD hardware,
-add the drivers below.
+add the drivers below. Their licences, and every other bundled package's, are in
+`THIRD_PARTY_NOTICES.txt` in the installation folder, generated from what each build
+bundles (`tools/third_party_notices.py`).
 
 ### 2. Drivers for an RWD R821 rig (once per PC)
 

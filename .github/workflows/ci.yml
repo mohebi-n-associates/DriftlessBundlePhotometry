@@ -139,6 +139,13 @@ jobs:
           if ((Get-ChildItem $outputDir -Recurse -Filter "*.nwb").Count -ne 1) {
             throw "Frozen acquisition smoke did not create exactly one NWB file"
           }
+          $notices = "dist/DriftlessBundlePhotometry/THIRD_PARTY_NOTICES.txt"
+          if (-not (Test-Path $notices)) { throw "The frozen app has no third-party notices" }
+          foreach ($name in @("PySide6", "h5py", "numpy", "vmbpy", "Python")) {
+            if (-not (Select-String -Path $notices -Pattern "^$name " -Quiet)) {
+              throw "Third-party notices do not cover $name"
+            }
+          }
       - name: Compile the per-user installer
         shell: pwsh
         run: |

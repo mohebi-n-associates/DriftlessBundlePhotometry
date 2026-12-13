@@ -8,6 +8,17 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.94 - 2026-12-13
+
+### Added
+
+- The Windows build now includes `THIRD_PARTY_NOTICES.txt` beside the program. It holds
+  the licence of every package the build bundles (Python, Qt for Python, HDF5 through
+  h5py, NumPy, the NWB libraries and, for RWD rigs, Allied Vision's VmbC through vmbpy),
+  generated from the build environment itself. Packages whose wheels ship no licence
+  text are named with their licence and where to find it. For Qt, that includes the
+  LGPL source and replacement notice (audit P-L6).
+
 ## 0.4.93 - 2026-12-13
 
 ### Fixed
