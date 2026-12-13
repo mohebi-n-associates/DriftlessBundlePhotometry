@@ -8,6 +8,19 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.91 - 2026-12-13
+
+### Fixed
+
+- Garbage collection now catches up after the window stalls. DBF collects only on the
+  window's thread, so nothing is collected while that thread is stuck, including the
+  NWB writer's garbage. Once the window runs again, DBF collects everything at once,
+  and it does the same after a burst of allocations. It checks four times a second
+  instead of once.
+- Stalls of 10 s or more go to `logs/dbf-errors.log` ("Window unresponsive"), so a
+  frozen display can be diagnosed afterwards. Acquisition and saving are unaffected
+  (audit G-L6).
+
 ## 0.4.90 - 2026-12-13
 
 ### Fixed
