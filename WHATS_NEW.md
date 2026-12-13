@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.88 - 2026-12-13
+
+### Changed
+
+- The RWD hardware panel (devices, LED power and warm-up, controller port, TTL output
+  pulse trains) is now its own widget, `gui/rwd_panel.py`, with its own tests. It
+  shows state and asks the window to act; the window still runs every hardware task
+  on its worker thread. Nothing changes for the operator. Part of splitting the main
+  window (audit G8).
+
 ## 0.4.87 - 2026-12-13
 
 ### Fixed
