@@ -136,7 +136,7 @@ from .branding import logo_path
 from .choice_combo import ChoiceCombo
 from .crosstalk import CrosstalkDialog
 from .error_log import log_failure
-from .gc_thread import install_main_thread_gc
+from .gc_thread import install_main_thread_gc, main_thread_collector
 from .output_program import OutputProgramDialog
 from .plot_interaction import (
     ScrollableTraceWorkspace,
@@ -225,6 +225,8 @@ _RWD_MODE_HINT = (
     "without RWD's software. Wavelengths are derived from camera identity and the LED "
     "cycle after each sequencer start, and every exposure is marked phase-derived."
 )
+GUI_STALL_LOG_S = 10.0
+"""Window stalls at least this long are written to the error log."""
 _MAX_GAIN_DB = 48.0
 _RWD_ROI_DIAMETER_PX = (40.0, 544.0)
 """OFRS's ROI diameter range on the 728 x 544 RWD cameras."""
@@ -420,6 +422,9 @@ class MainWindow(QMainWindow):
         self._confirm_close_while_recording = confirm_close_while_recording
         # Free Qt objects only on this thread, never on an acquisition worker.
         install_main_thread_gc()
+        collector = main_thread_collector()
+        if collector is not None:
+            collector.stalled.connect(self._on_gui_stalled)
         self._demo_only = demo_only
         if demo_only:
             from driftless_photometry.hardware import SimulatedRig
@@ -5106,6 +5111,16 @@ class MainWindow(QMainWindow):
     def _show_failure(self, title: str, traceback_text: str) -> None:
         self._cancel_close_for_failure()
         QMessageBox.critical(self, title, traceback_text)
+
+    def _on_gui_stalled(self, seconds: float) -> None:
+        """Record a long stall of the window; acquisition and saving run on regardless."""
+
+        if seconds >= GUI_STALL_LOG_S:
+            self._log_failure(
+                "Window unresponsive",
+                f"The window's event loop was stalled for {seconds:.1f} s. Acquisition and "
+                "saving run on their own threads; the display caught up afterwards.",
+            )
 
     def _log_failure(self, title: str, traceback_text: str) -> None:
         """Append a failure to ``logs/dbf-errors.log`` in the settings folder."""
