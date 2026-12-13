@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -105,3 +107,33 @@ def test_aggregated_points_make_the_trace_history_keep_averages() -> None:
 def test_live_trace_points_refuse_impossible_weights(bad: dict) -> None:
     with pytest.raises(ValueError):
         LiveTracePoint(0.0, "fiber-1", 470, 1.0, **bad)
+
+
+def test_slow_display_has_one_notification_bounded_images_and_preserved_extrema(tmp_path: Path):
+    config = demo_config(tmp_path, fiber_count=1, width_px=32, height_px=24)
+    mailbox = DisplayMailbox(config)
+    refs, notifications = [], 0
+    wavelength = config.enabled_channels[0].wavelength_nm
+    for index in range(5000):
+        image = np.full((24, 32), index, dtype=np.uint16)
+        refs.append(weakref.ref(image))
+        value = 100_000.0 if index == 123 else 100.0
+        sample = TraceSample(
+            index / 120,
+            index,
+            index,
+            index * 8333,
+            wavelength,
+            np.asarray([value], dtype=np.float32),
+            np.zeros(1, dtype=np.float32),
+        )
+        notifications += mailbox.publish(AcquisitionProgress(index + 1, sample, image))
+    gc.collect()
+    assert notifications == 1
+    assert sum(ref() is not None for ref in refs) == 1
+    batch = mailbox.take()
+    assert batch.images[0].frame_count == 5000
+    assert len(batch.points) <= mailbox.MAX_POINTS
+    assert max(point.value for point in batch.points) == 100_000
+    assert batch.aggregated
+    assert mailbox.take().images == ()

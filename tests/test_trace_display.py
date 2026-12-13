@@ -378,3 +378,10 @@ def test_display_baseline_is_bounded_in_cost_and_matches_the_full_baseline() -> 
         rolling_f0_for_display(times, values, 2.0, small), rolling_f0(times, values, 2.0, small)
     )
     assert elapsed < 0.5  # generous; the bound is on probes, not this machine
+
+
+def test_short_rolling_window_does_not_allocate_a_grid_for_the_entire_session():
+    times = np.linspace(0, 86_400, 10_000)
+    values = np.full(len(times), 100, dtype=np.float32)
+    baseline = rolling_f0(times, values, 0.1, times[-100:])
+    np.testing.assert_array_equal(baseline, np.full(100, 100))
