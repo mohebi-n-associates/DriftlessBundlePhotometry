@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.95 - 2026-12-13
+
+### Changed
+
+- CI now type-checks the package with mypy and requires at least 90 % line coverage
+  (currently 92 %) on one test job. Modules that had type errors when checking began
+  are listed in `pyproject.toml` and are to come off that list as they are fixed. The
+  first fixes found a dialog method that shadowed Qt's own `QDialog.result()` (audit
+  P-L9).
+
 ## 0.4.94 - 2026-12-13
 
 ### Added
