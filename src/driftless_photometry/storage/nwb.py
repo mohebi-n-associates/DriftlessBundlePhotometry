@@ -35,7 +35,7 @@ from nwbinspector import Importance, InspectorMessage, inspect_nwbfile
 from pynwb import NWBHDF5IO, NWBFile, TimeSeries, validate
 from pynwb.base import Images
 from pynwb.epoch import TimeIntervals
-from pynwb.event import TimestampVectorData
+from pynwb.event import DurationVectorData, TimestampVectorData
 from pynwb.file import EventsTable, Subject
 from pynwb.image import GrayscaleImage, ImageSeries, RGBImage
 
@@ -234,6 +234,12 @@ def _series_data(values, dtype) -> H5DataIO:
     return H5DataIO(np.asarray(values, dtype=dtype), **_COLUMN_COMPRESSION)
 
 
+_EVENTS_DURATION_DESCRIPTION = next(
+    column["description"] for column in EventsTable.__columns__ if column["name"] == "duration"
+)
+"""What ``add_row`` writes as the duration column's description."""
+
+
 def _make_events_table(
     name: str,
     description: str,
@@ -244,7 +250,9 @@ def _make_events_table(
     """An empty events table, or with ``values`` (every column plus ``timestamp``) filled.
 
     Filling columns at once stores exactly what ``add_row`` would, without its per-row
-    argument checking, which dominated saving long recordings.
+    argument checking, which dominated saving long recordings. An optional ``duration``
+    entry in ``values`` becomes EventsTable's own duration column, last, as ``add_row``
+    would add it.
     """
 
     if values is None:
@@ -256,7 +264,12 @@ def _make_events_table(
         for column_name, column_description in columns:
             table.add_column(name=column_name, description=column_description)
         return table
-    lengths = {len(values[column]) for column in ("timestamp", *(c for c, _ in columns))}
+    named = (
+        "timestamp",
+        *(c for c, _ in columns),
+        *(("duration",) if "duration" in values else ()),
+    )
+    lengths = {len(values[column]) for column in named}
     if len(lengths) != 1:
         raise ValueError(f"{name} columns have different lengths: {sorted(lengths)}")
     (row_count,) = lengths
@@ -280,6 +293,17 @@ def _make_events_table(
                     data=_column_data(values[column]),
                 )
                 for column, text in columns
+            ),
+            *(
+                (
+                    DurationVectorData(
+                        name="duration",
+                        description=_EVENTS_DURATION_DESCRIPTION,
+                        data=_column_data(values["duration"]),
+                    ),
+                )
+                if "duration" in values
+                else ()
             ),
         ],
     )
@@ -989,17 +1013,22 @@ def _add_events(
                 ("controller_tick_us", "Unwrapped raw controller tick in microseconds."),
                 ("controller_sequence", "Controller event sequence number."),
             ),
+            values={
+                "timestamp": np.fromiter(
+                    (e.timestamp_s for e in roi_edges), np.float64, len(roi_edges)
+                ),
+                "line": np.fromiter((e.line for e in roi_edges), np.int64, len(roi_edges)),
+                "label": [e.label for e in roi_edges],
+                "edge": [e.edge for e in roi_edges],
+                "new_level": np.fromiter((e.new_level for e in roi_edges), bool, len(roi_edges)),
+                "controller_tick_us": np.fromiter(
+                    (e.controller_tick_us for e in roi_edges), np.int64, len(roi_edges)
+                ),
+                "controller_sequence": np.fromiter(
+                    (e.sequence for e in roi_edges), np.int64, len(roi_edges)
+                ),
+            },
         )
-        for edge in roi_edges:
-            ttl.add_row(
-                timestamp=edge.timestamp_s,
-                line=edge.line,
-                label=edge.label,
-                edge=edge.edge,
-                new_level=edge.new_level,
-                controller_tick_us=edge.controller_tick_us,
-                controller_sequence=edge.sequence,
-            )
         nwbfile.add_events_table(ttl)
 
     roi_marks = _marks_for_roi(config, data, config.enabled_rois[roi_index].fiber_id)
@@ -1019,18 +1048,17 @@ def _add_events(
                 ("detail", "How the event was observed, such as the TTL pulse width."),
                 ("fiber_id", "The ROI a note is about; empty for every ROI."),
             ),
+            # EventsTable's own optional ``duration`` column holds each output train's
+            # planned length in seconds, and 0 for instantaneous marks.
+            values={
+                "timestamp": np.array([m.timestamp_s for m in roi_marks], dtype=np.float64),
+                "event_name": [m.name for m in roi_marks],
+                "source": [m.source for m in roi_marks],
+                "detail": [m.detail for m in roi_marks],
+                "fiber_id": [m.fiber_id for m in roi_marks],
+                "duration": np.array([m.duration_s for m in roi_marks], dtype=np.float64),
+            },
         )
-        # EventsTable's own optional ``duration`` column holds each output train's planned
-        # length in seconds, and 0 for instantaneous marks.
-        for mark in roi_marks:
-            marks.add_row(
-                timestamp=mark.timestamp_s,
-                event_name=mark.name,
-                source=mark.source,
-                detail=mark.detail,
-                fiber_id=mark.fiber_id,
-                duration=mark.duration_s,
-            )
         nwbfile.add_events_table(marks)
 
     if data.dropped_frames:
@@ -1044,15 +1072,22 @@ def _add_events(
                 ("missing_count", "Number of missing exposure records."),
                 ("reason", "Machine-readable drop classification."),
             ),
+            values={
+                "timestamp": np.array(
+                    [e.timestamp_s for e in data.dropped_frames], dtype=np.float64
+                ),
+                "expected_sequence": np.array(
+                    [e.expected_sequence for e in data.dropped_frames], dtype=np.int64
+                ),
+                "observed_sequence": np.array(
+                    [e.observed_sequence for e in data.dropped_frames], dtype=np.int64
+                ),
+                "missing_count": np.array(
+                    [e.missing_count for e in data.dropped_frames], dtype=np.int64
+                ),
+                "reason": [e.reason for e in data.dropped_frames],
+            },
         )
-        for event in data.dropped_frames:
-            dropped.add_row(
-                timestamp=event.timestamp_s,
-                expected_sequence=event.expected_sequence,
-                observed_sequence=event.observed_sequence,
-                missing_count=event.missing_count,
-                reason=event.reason,
-            )
         nwbfile.add_events_table(dropped)
 
     system = _make_events_table(

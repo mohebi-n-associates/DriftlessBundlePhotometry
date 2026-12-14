@@ -642,3 +642,47 @@ def test_older_spool_with_calibration_missing_from_the_manifest_still_loads(
     assert len(loaded.wavelength_images) == 2
     kinds = [event.event for event in loaded.data.system_events]
     assert kinds.count("spool_reference_unverified") == 3
+
+
+def test_loading_a_spool_holds_a_bounded_amount_of_memory_per_frame(tmp_path: Path) -> None:
+    # Audit S7: finalization memory grows with recording length. Loading holds about
+    # 240 B per frame for one ROI (measured 0.4.98); a regression past this budget would
+    # make day-long recordings run out of memory while saving.
+    import tracemalloc
+
+    from driftless_photometry.config import CUSTOM_PROFILE
+    from driftless_photometry.storage import load_session_spool
+
+    def load_peak(frames: int) -> int:
+        folder = tmp_path / f"n{frames}"
+        config = demo_config(folder, fiber_count=1, width_px=16, height_px=12)
+        spool = SessionSpool(config, chunk_size=4096)
+        image = np.zeros((12, 16), dtype=np.uint16)
+        wavelengths = list(CUSTOM_PROFILE.wavelengths)
+        for i in range(frames):
+            wavelength = wavelengths[i % 3]
+            exposure = ExposureRecord(i, i / 120, i * 8333, wavelength, 1.0)
+            spool.submit_frame(
+                FramePacket(i + 1, image, exposure, i / 120),
+                TraceSample(
+                    i / 120,
+                    i + 1,
+                    i,
+                    i * 8333,
+                    wavelength,
+                    np.full(1, 100.0, np.float32),
+                    np.zeros(1, np.float32),
+                ),
+            )
+        spool.close()
+        tracemalloc.start()
+        try:
+            loaded = load_session_spool(spool.path)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert len(loaded.data.frame_ids) == frames
+        return peak
+
+    per_frame = (load_peak(6_000) - load_peak(1_000)) / 5_000
+    assert per_frame < 300, f"loading holds {per_frame:.0f} B per frame"
