@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.97 - 2026-12-13
+
+### Changed
+
+- The TTL inputs and events settings (inputs to record and their ROIs, operator
+  markers, named TTL events) are now their own panel, `gui/event_panel.py`, with its
+  own tests. Nothing changes for the operator. Part of splitting the main window (audit
+  G8).
+
 ## 0.4.96 - 2026-12-13
 
 ### Changed
