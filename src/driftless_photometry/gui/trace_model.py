@@ -294,6 +294,7 @@ class TraceStore:
         # Smoothed views average samples, so thinned history contributes its bucket
         # averages; unsmoothed views show the kept extremes, so brief peaks stay.
         all_values, weights = trace.value_array(averages=smoothing)
+        values: NDArray
         smoothing_start = first_index
         if smoothing:
             smoothing_start_s = times[first_index] - smoothing_window_s
@@ -359,6 +360,7 @@ class TraceStore:
         stop_s = times[0] if trace.opening_times is None else trace.opening_times[0]
         stop_s += view.baseline_s
         weights: NDArray | None = None
+        values: NDArray
         if (
             trace.opening_times is not None
             and trace.opening_values is not None

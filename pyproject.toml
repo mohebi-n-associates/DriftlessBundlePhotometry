@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "driftless-bundle-photometry"
-version = "0.4.94"
+version = "0.4.95"
 description = "Trace-first multichannel fiber photometry acquisition and NWB recording"
 readme = "readme.md"
 requires-python = ">=3.11,<3.14"
@@ -51,6 +51,7 @@ gui = [
 dev = [
   "driftless-bundle-photometry[gui]",
   "hatchling>=1.27,<2",  # the build backend; tests build the sdist to check its contents
+  "mypy>=1.17,<2",
   "pytest>=8.3,<9",
   "pytest-cov>=6,<7",
   "pytest-qt>=4.4,<5",
@@ -108,3 +109,28 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.mypy]
+# CI type-checks the package (audit P-L9). Run with the interpreter's own version:
+# NumPy's stubs need Python 3.12 syntax.
+files = ["src/driftless_photometry"]
+ignore_missing_imports = true
+
+# The ratchet: these modules had type errors when checking began (0.4.95) and are not
+# checked yet. Remove a module once it passes; never add one.
+[[tool.mypy.overrides]]
+module = [
+  "driftless_photometry.acquisition",
+  "driftless_photometry.cli",
+  "driftless_photometry.config",
+  "driftless_photometry.gui.choice_combo",
+  "driftless_photometry.gui.main_window",
+  "driftless_photometry.gui.plot_interaction",
+  "driftless_photometry.gui.recovery",
+  "driftless_photometry.gui.timing_diagram",
+  "driftless_photometry.rig_validation",
+  "driftless_photometry.settings",
+  "driftless_photometry.storage.nwb",
+  "driftless_photometry.storage.spool",
+]
+ignore_errors = true

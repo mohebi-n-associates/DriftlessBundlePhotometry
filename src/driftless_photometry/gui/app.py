@@ -6,6 +6,7 @@ import sys
 import traceback
 import weakref
 from pathlib import Path
+from typing import cast
 
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QApplication
@@ -23,7 +24,7 @@ def run_gui(
     demo: bool = False,
 ) -> int:
     _set_windows_app_id()
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = cast(QApplication, QApplication.instance() or QApplication(sys.argv))
     app.setApplicationName("Driftless Bundle Photometry")
     app.setApplicationDisplayName("Driftless Bundle Photometry")
     with logo_path() as icon_path:

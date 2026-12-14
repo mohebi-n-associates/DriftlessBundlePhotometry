@@ -14,6 +14,7 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QLineF, QRectF, Qt
 from PySide6.QtGui import QBrush, QPainter, QPen
+from PySide6.QtWidgets import QGraphicsSceneHoverEvent
 
 
 class _ViewSpanningItem(pg.GraphicsObject):
@@ -94,7 +95,7 @@ class ShadedSpansItem(_ViewSpanningItem):
     def reasons_at(self, x: float) -> list[str]:
         return [reason for start, stop, reason in self.spans if start <= x <= stop]
 
-    def hoverMoveEvent(self, event: object) -> None:
+    def hoverMoveEvent(self, event: QGraphicsSceneHoverEvent) -> None:
         reasons = self.reasons_at(event.pos().x())
         self.setToolTip("\n".join(f"{self._hover_prefix}: {reason}" for reason in reasons))
         super().hoverMoveEvent(event)

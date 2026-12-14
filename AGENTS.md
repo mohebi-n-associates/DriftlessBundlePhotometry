@@ -223,6 +223,7 @@ python -m venv .venv
 .venv/bin/python -m pytest
 .venv/bin/python -m ruff check .
 .venv/bin/python -m ruff format --check .
+.venv/bin/python -m mypy
 .venv/bin/python -m driftless_photometry --demo
 .venv/bin/python -m driftless_photometry --decode-rwd-usb-capture capture.pcapng
 ```

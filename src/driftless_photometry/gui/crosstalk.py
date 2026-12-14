@@ -205,7 +205,7 @@ class CrosstalkDialog(QDialog):
         self.save_button.setEnabled(bool(self.lit))
         self.set_live(self._live)
 
-    def result(self) -> dict[int, dict[str, dict[str, float | None]]]:
+    def percentages(self) -> dict[int, dict[str, dict[str, float | None]]]:
         return {} if self.dark is None else crosstalk_percent(self.dark, self.lit)
 
     def _refresh_wavelengths(self) -> None:
@@ -224,7 +224,7 @@ class CrosstalkDialog(QDialog):
         self.wavelength_combo.blockSignals(False)
 
     def _show_table(self, *_args: object) -> None:
-        rows = self.result().get(self.wavelength_combo.currentData(), {})
+        rows = self.percentages().get(self.wavelength_combo.currentData(), {})
         for r, (source, _name) in enumerate(self._fibers):
             for c, (other, _other_name) in enumerate(self._fibers):
                 if source == other:
@@ -241,7 +241,7 @@ class CrosstalkDialog(QDialog):
     def summary(self) -> str:
         """One line for the session log: worst crosstalk per wavelength, plus all values."""
 
-        result = self.result()
+        result = self.percentages()
         worst = []
         for wavelength, rows in sorted(result.items()):
             values = [(v, s, o) for s, row in rows.items() for o, v in row.items() if v is not None]
