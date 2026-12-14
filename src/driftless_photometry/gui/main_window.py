@@ -7,7 +7,7 @@ import json
 import time
 import traceback
 from collections import deque
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -52,7 +52,6 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
-    QSpinBox,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -69,7 +68,6 @@ from driftless_photometry.acquisition import (
     PreviewResult,
 )
 from driftless_photometry.config import (
-    ANIMAL_ID_PATTERN,
     CUSTOM_PROFILE,
     EVENT_MARKER_KEYS,
     RWD_PROFILE,
@@ -116,10 +114,10 @@ from driftless_photometry.storage.session_folder import MISSING_ANIMAL_ID
 from .bleach import BleachDialog, BleachPlan, BleachRecord, led_duty_fraction
 from .branding import logo_path
 from .camera_panel import CameraSettingsPanel
-from .choice_combo import ChoiceCombo
 from .crosstalk import CrosstalkDialog
 from .error_log import log_failure
 from .event_panel import EventSettingsPanel, ttl_line_combo
+from .fiber_panel import FiberArrayPanel, starting_roi_choices
 from .gc_thread import install_main_thread_gc, main_thread_collector
 from .output_program import OutputProgramDialog
 from .plot_interaction import (
@@ -229,83 +227,6 @@ class SummaryCard(QWidget):
         caption_label.setObjectName("summaryCaption")
         layout.addWidget(self.value_label)
         layout.addWidget(caption_label)
-
-
-def _starting_roi_choices(config: SessionConfig) -> ROIChoicesConfig:
-    """The saved dropdown values, or, for settings saved before there were any, the
-    values the ROIs use."""
-
-    if config.roi_choices != ROIChoicesConfig():
-        return config.roi_choices
-    return ROIChoicesConfig().including(config.rois)
-
-
-class ROIMetadataEditor(QWidget):
-    """Editable subject and implant metadata for one camera ROI."""
-
-    def __init__(self, index: int) -> None:
-        super().__init__()
-        form = QFormLayout(self)
-        form.setContentsMargins(6, 8, 6, 8)
-        self.enabled_check = QCheckBox("Include in acquisition and NWB output")
-        self.enabled_check.setChecked(True)
-        self.label_edit = QLineEdit(f"Fiber {index + 1}")
-        # Several fibers may share one animal, so its ID is picked, not unique per ROI.
-        self.animal_id_edit = ChoiceCombo(
-            f"animal-{index + 1:02d}", pattern=ANIMAL_ID_PATTERN, what="animal ID"
-        )
-        self.brain_region_edit = ChoiceCombo("not specified", what="brain region")
-        self.sensor_type_edit = ChoiceCombo("not specified", what="sensor")
-        self.choice_combos: dict[str, ChoiceCombo] = {
-            "animal_ids": self.animal_id_edit,
-            "brain_regions": self.brain_region_edit,
-            "sensor_types": self.sensor_type_edit,
-        }
-        form.addRow("Enabled", self.enabled_check)
-        form.addRow("ROI label", self.label_edit)
-        form.addRow("Animal ID", self.animal_id_edit)
-        form.addRow("Brain region", self.brain_region_edit)
-        form.addRow("Sensor type", self.sensor_type_edit)
-        self.diameter_spins: dict[int, QDoubleSpinBox] = {}
-        for camera, label in ((1, "Diameter"), (2, "Diameter, camera 2")):
-            spin = QDoubleSpinBox()
-            spin.setDecimals(1)
-            spin.setSuffix(" px")
-            spin.setToolTip("Circle diameter; type a value or drag the circle's handle")
-            form.addRow(label, spin)
-            self.diameter_spins[camera] = spin
-        self.apply_diameter_button = QPushButton("Apply diameter to all ROIs")
-        self.apply_diameter_button.setToolTip(
-            "Give every ROI this ROI's circle diameter on each camera; centres stay put"
-        )
-        form.addRow("", self.apply_diameter_button)
-        self._form = form
-
-    def set_camera2_visible(self, visible: bool) -> None:
-        self._form.setRowVisible(self.diameter_spins[2], visible)
-        self._form.labelForField(self.diameter_spins[1]).setText(
-            "Diameter, camera 1" if visible else "Diameter"
-        )
-
-    def set_choices(self, choices: ROIChoicesConfig) -> None:
-        for field, combo in self.choice_combos.items():
-            combo.set_choices(getattr(choices, field))
-
-    def values(self) -> dict[str, str | bool]:
-        return {
-            "enabled": self.enabled_check.isChecked(),
-            "label": self.label_edit.text(),
-            "animal_id": self.animal_id_edit.text(),
-            "brain_region": self.brain_region_edit.text(),
-            "sensor_type": self.sensor_type_edit.text(),
-        }
-
-    def restore(self, values: Mapping[str, str | bool]) -> None:
-        self.enabled_check.setChecked(bool(values["enabled"]))
-        self.label_edit.setText(str(values["label"]))
-        self.animal_id_edit.setText(str(values["animal_id"]))
-        self.brain_region_edit.setText(str(values["brain_region"]))
-        self.sensor_type_edit.setText(str(values["sensor_type"]))
 
 
 _SIGNAL_WARNING_COLOR = "#ffb454"
@@ -481,7 +402,6 @@ class MainWindow(QMainWindow):
             recording_duration_s=default_duration_s,
         )
         self._custom_camera = self._session_template.camera
-        self._roi_choices = _starting_roi_choices(self._session_template)
         self._default_system = default_system
         self._preview_started_config: SessionConfig | None = None
         self._live_rois: tuple[ROIConfig, ...] | None = None
@@ -1227,12 +1147,9 @@ class MainWindow(QMainWindow):
     def _update_overview(self) -> None:
         enabled = sum(check.isChecked() for check in self.channel_checks.values())
         self.channels_summary.value_label.setText(str(enabled))
-        if hasattr(self, "fiber_count_spin"):
-            fiber_count = self.fiber_count_spin.value()
-            active_count = sum(
-                editor.enabled_check.isChecked()
-                for editor in getattr(self, "_roi_metadata_editors", ())
-            )
+        if hasattr(self, "fibers_group"):
+            fiber_count = self.fibers_group.count()
+            active_count = self.fibers_group.enabled_count()
             self.fibers_summary.value_label.setText(f"{active_count}/{fiber_count}")
             self.format_summary.value_label.setText(str(active_count))
 
@@ -1658,44 +1575,19 @@ class MainWindow(QMainWindow):
         left_layout.setContentsMargins(0, 0, 0, 0)
         self.camera_settings_group = self._build_camera_settings_group()
         left_layout.addWidget(self.camera_settings_group)
-        fibers_group = QGroupBox("Fiber array")
-        left_layout.addWidget(fibers_group, stretch=1)
-        fibers_layout = QVBoxLayout(fibers_group)
-        fibers_form = QFormLayout()
-        self.fiber_count_spin = QSpinBox()
-        self.fiber_count_spin.setRange(1, 9)
-        self.fiber_count_spin.setValue(fiber_count)
-        self.fiber_count_spin.valueChanged.connect(self._rebuild_roi_items)
-        self.fiber_count_spin.valueChanged.connect(self._update_overview)
-        fibers_form.addRow("Circular ROIs", self.fiber_count_spin)
-        self.roi_lock_check = QCheckBox("Lock ROI circles")
-        self.roi_lock_check.setToolTip(
-            "Stop circles from being moved or resized, and the number of ROIs from being "
-            "changed, by accident; untick to edit them"
+        self.fibers_group = FiberArrayPanel(
+            fiber_count, starting_roi_choices(self._session_template)
         )
-        self.roi_lock_check.toggled.connect(self._apply_roi_lock)
-        fibers_form.addRow("", self.roi_lock_check)
-        fibers_layout.addLayout(fibers_form)
-        instructions = QLabel(
-            "Drag a circle to move its fiber ROI. Drag its handle to resize it. "
-            "Each ROI has its own live trace row; wavelength colors remain consistent "
-            "across every row."
-        )
-        instructions.setObjectName("hint")
-        instructions.setWordWrap(True)
-        self.fiber_instructions = instructions
-        fibers_layout.addWidget(instructions)
-        metadata_title = QLabel("ONE NWB FILE PER ROI; FIBERS MAY SHARE AN ANIMAL")
-        metadata_title.setObjectName("eyebrow")
-        fibers_layout.addWidget(metadata_title)
-        self.roi_metadata_tabs = QTabWidget()
-        self.roi_metadata_tabs.setMinimumHeight(280)
-        self._roi_metadata_editors: list[ROIMetadataEditor] = []
-        fibers_layout.addWidget(self.roi_metadata_tabs)
-        self.roi_summary = QLabel()
-        self.roi_summary.setWordWrap(True)
-        fibers_layout.addWidget(self.roi_summary)
-        fibers_layout.addStretch(1)
+        self.fibers_group.count_changed.connect(self._rebuild_roi_items)
+        self.fibers_group.count_changed.connect(self._update_overview)
+        self.fibers_group.lock_toggled.connect(self._apply_roi_lock)
+        self.fibers_group.roi_enabled_changed.connect(self._on_roi_enabled_changed)
+        self.fibers_group.metadata_edited.connect(self._invalidate_preview)
+        self.fibers_group.labels_edited.connect(self._refresh_roi_labels)
+        self.fibers_group.choices_changed.connect(self._on_roi_choices_changed)
+        self.fibers_group.apply_diameter_requested.connect(self._apply_diameter_to_all)
+        self.fibers_group.diameter_entered.connect(self._on_diameter_entered)
+        left_layout.addWidget(self.fibers_group, stretch=1)
         layout.addWidget(left)
 
         camera_group = QGroupBox("Camera calibration — full frame")
@@ -1788,7 +1680,7 @@ class MainWindow(QMainWindow):
         self.calibration_panel_cam2.setVisible(False)
         camera_layout.addLayout(panels, stretch=1)
         layout.addWidget(camera_group, stretch=1)
-        self._settings_widgets.append(fibers_group)
+        self._settings_widgets.append(self.fibers_group)
         self._rebuild_roi_metadata(fiber_count)
         return page
 
@@ -2499,13 +2391,11 @@ class MainWindow(QMainWindow):
                 value = channel.voltage_v or 0.0
             sliders[wavelength].setValue(round(value * scale))
 
-        blocker = QSignalBlocker(self.fiber_count_spin)
-        self.fiber_count_spin.setValue(len(config.rois))
-        del blocker
-        self._roi_choices = _starting_roi_choices(config)
+        self.fibers_group.set_count(len(config.rois))
+        self.fibers_group.set_choices(starting_roi_choices(config))
         self._rebuild_roi_metadata(len(config.rois))
-        for editor, roi in zip(self._roi_metadata_editors, config.rois, strict=True):
-            editor.restore(
+        self.fibers_group.restore(
+            [
                 {
                     "enabled": roi.enabled,
                     "label": roi.label,
@@ -2513,7 +2403,9 @@ class MainWindow(QMainWindow):
                     "brain_region": roi.brain_region,
                     "sensor_type": roi.sensor_type,
                 }
-            )
+                for roi in config.rois
+            ]
+        )
         self._set_roi_items(config.rois, config.camera)
 
         display = config.display
@@ -2531,50 +2423,13 @@ class MainWindow(QMainWindow):
         self._invalidate_preview()
 
     def _rebuild_roi_metadata(self, fiber_count: int) -> None:
-        if not hasattr(self, "roi_metadata_tabs"):
+        if not hasattr(self, "fibers_group"):
             return
-        existing = [editor.values() for editor in self._roi_metadata_editors]
-        selected = min(self.roi_metadata_tabs.currentIndex(), fiber_count - 1)
-        while self.roi_metadata_tabs.count():
-            page = self.roi_metadata_tabs.widget(0)
-            self.roi_metadata_tabs.removeTab(0)
-            page.deleteLater()
-        self._roi_metadata_editors = []
-        for index in range(fiber_count):
-            editor = ROIMetadataEditor(index)
-            editor.set_choices(self._roi_choices)
-            if index < len(existing):
-                editor.restore(existing[index])
-            self._roi_metadata_editors.append(editor)
-            editor.enabled_check.toggled.connect(
-                slot(editor.enabled_check, self._on_roi_enabled_changed, index)
-            )
-            for edit in (
-                editor.label_edit,
-                editor.animal_id_edit,
-                editor.brain_region_edit,
-                editor.sensor_type_edit,
-            ):
-                edit.textChanged.connect(self._invalidate_preview)
-            editor.label_edit.textChanged.connect(self._refresh_roi_labels)
-            for field, combo in editor.choice_combos.items():
-                combo.added.connect(slot(combo, self._on_roi_choice_added, field))
-                combo.removed.connect(slot(combo, self._on_roi_choice_removed, field))
-            editor.apply_diameter_button.clicked.connect(
-                button_slot(editor.apply_diameter_button, self._apply_diameter_to_all, index)
-            )
-            for camera, spin in editor.diameter_spins.items():
-                spin.valueChanged.connect(slot(spin, self._on_diameter_entered, index, camera))
-            suffix = "" if editor.enabled_check.isChecked() else " (off)"
-            self.roi_metadata_tabs.addTab(editor, f"ROI {index + 1}{suffix}")
-        self.roi_metadata_tabs.setCurrentIndex(max(0, selected))
+        self.fibers_group.rebuild(fiber_count)
         self._remove_spin_box_buttons()
 
     def _on_roi_enabled_changed(self, index: int, checked: bool) -> None:
         self._invalidate_preview()
-        if index < self.roi_metadata_tabs.count():
-            suffix = "" if checked else " (off)"
-            self.roi_metadata_tabs.setTabText(index, f"ROI {index + 1}{suffix}")
         for items in (self._roi_items, self._roi_items_cam2):
             if index < len(items):
                 items[index].setOpacity(1.0 if checked else 0.25)
@@ -2594,19 +2449,17 @@ class MainWindow(QMainWindow):
         self._invalidate_preview()
         geometry = [self._circle_geometry(item) for item in self._roi_items]
         geometry2 = [self._circle_geometry(item) for item in self._roi_items_cam2]
-        self._rebuild_roi_metadata(self.fiber_count_spin.value())
+        self._rebuild_roi_metadata(self.fibers_group.count())
         camera = self._session_template.camera
         preview = demo_config(
             Path(self.output_edit.text() or "."),
-            fiber_count=self.fiber_count_spin.value(),
+            fiber_count=self.fibers_group.count(),
             width_px=camera.width_px,
             height_px=camera.height_px,
         )
         preview_rois = []
-        for index, (roi, editor) in enumerate(
-            zip(preview.rois, self._roi_metadata_editors, strict=True)
-        ):
-            updates = {"enabled": editor.enabled_check.isChecked()}
+        for index, roi in enumerate(preview.rois):
+            updates = {"enabled": self.fibers_group.is_enabled(index)}
             if index < len(geometry):
                 updates.update(
                     zip(("center_x_px", "center_y_px", "radius_px"), geometry[index], strict=True)
@@ -2681,18 +2534,14 @@ class MainWindow(QMainWindow):
         """
 
         locked = getattr(self, "_recording_roi_lock", False) or (
-            hasattr(self, "roi_lock_check") and self.roi_lock_check.isChecked()
+            hasattr(self, "fibers_group") and self.fibers_group.locked()
         )
-        if hasattr(self, "fiber_count_spin"):
-            self.fiber_count_spin.setEnabled(not locked)
+        if hasattr(self, "fibers_group"):
+            self.fibers_group.set_geometry_locked(locked)
         for circle in (*self._roi_items, *self._roi_items_cam2):
             circle.translatable = not locked
             for handle in circle.getHandles():
                 handle.setVisible(not locked)
-        for editor in getattr(self, "_roi_metadata_editors", ()):
-            editor.apply_diameter_button.setEnabled(not locked)
-            for spin in editor.diameter_spins.values():
-                spin.setEnabled(not locked)
 
     def _apply_diameter_to_all(self, source_index: int) -> None:
         for camera in (1, 2):
@@ -2710,9 +2559,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Every ROI now has ROI {source_index + 1}'s circle diameter")
 
     def _roi_display_name(self, index: int) -> str:
-        label = ""
-        if index < len(self._roi_metadata_editors):
-            label = self._roi_metadata_editors[index].label_edit.text().strip()
+        label = self.fibers_group.label(index)
         return f"ROI {index + 1} - {label}" if label else f"ROI {index + 1}"
 
     def _roi_label_item(self, plot: pg.PlotWidget, index: int) -> pg.TextItem:
@@ -2916,17 +2763,18 @@ class MainWindow(QMainWindow):
     def _sync_diameter_controls(self) -> None:
         """Show each circle's diameter in its ROI tab (display only, no feedback loop)."""
 
-        low, high = self._diameter_limits()
-        two_cameras = bool(self._roi_items_cam2)
-        for index, editor in enumerate(getattr(self, "_roi_metadata_editors", ())):
-            editor.set_camera2_visible(two_cameras)
-            for camera, spin in editor.diameter_spins.items():
-                circles = self._circles_for(camera)
-                blocker = QSignalBlocker(spin)
-                spin.setRange(low, high)
-                if index < len(circles):
-                    spin.setValue(2 * self._circle_geometry(circles[index])[2])
-                del blocker
+        if not hasattr(self, "fibers_group"):
+            return
+        self.fibers_group.show_diameters(
+            self._diameter_limits(),
+            {
+                camera: [
+                    2 * self._circle_geometry(circle)[2] for circle in self._circles_for(camera)
+                ]
+                for camera in (1, 2)
+            },
+            two_cameras=bool(self._roi_items_cam2),
+        )
 
     def _on_diameter_entered(self, index: int, camera: int, diameter: float) -> None:
         circles = self._circles_for(camera)
@@ -2959,7 +2807,7 @@ class MainWindow(QMainWindow):
             radius = min(float(size.x()), float(size.y())) / 2.0
             center_x = float(position.x()) + radius
             center_y = float(position.y()) + radius
-            enabled = self._roi_metadata_editors[index].enabled_check.isChecked()
+            enabled = self.fibers_group.is_enabled(index)
             state = "enabled" if enabled else "disabled"
             row = (
                 f'<span style="color:{_FIBER_COLORS[index]}">●</span> '
@@ -2970,7 +2818,7 @@ class MainWindow(QMainWindow):
                 x2, y2, r2 = self._circle_geometry(self._roi_items_cam2[index])
                 row += f"; camera 2: x {x2:.1f}, y {y2:.1f}, r {r2:.1f} px"
             rows.append(row)
-        self.roi_summary.setText("<br>".join(rows))
+        self.fibers_group.show_summary(rows)
 
     @staticmethod
     def _circle_geometry(item: pg.CircleROI) -> tuple[float, float, float]:
@@ -2985,7 +2833,7 @@ class MainWindow(QMainWindow):
         template_rois = {roi.fiber_id: roi for roi in self._session_template.rois}
         two_cameras = self._active_profile.camera_count > 1
         for index, item in enumerate(self._roi_items):
-            metadata = self._roi_metadata_editors[index]
+            metadata = self.fibers_group.editors[index]
             position = item.pos()
             size = item.size()
             radius = min(float(size.x()), float(size.y())) / 2.0
@@ -3116,36 +2964,13 @@ class MainWindow(QMainWindow):
             ttl_inputs=self.events_group.ttl_inputs(),
             event_markers=self.events_group.markers(),
             ttl_events=self.events_group.ttl_events(),
-            roi_choices=self._roi_choices,
+            roi_choices=self.fibers_group.choices,
         )
         return SessionConfig.model_validate(payload)
 
-    def _on_roi_choice_added(self, field: str, value: str) -> None:
-        """Offer a newly typed dropdown value on every ROI and keep it in the defaults."""
+    def _on_roi_choices_changed(self, change: ROIChoicesConfig, added: bool) -> None:
+        """Keep a value added to, or removed from, the ROI dropdowns in the defaults."""
 
-        self._change_roi_choices(ROIChoicesConfig(**{field: (value,)}), added=True)
-
-    def _on_roi_choice_removed(self, field: str, value: str) -> None:
-        """Take a value out of every ROI's dropdown and out of the defaults."""
-
-        self._change_roi_choices(ROIChoicesConfig(**{field: (value,)}), added=False)
-
-    def _change_roi_choices(self, change: ROIChoicesConfig, *, added: bool) -> None:
-        self._roi_choices = ROIChoicesConfig(
-            **{
-                field: tuple(
-                    value
-                    for value in (
-                        *getattr(self._roi_choices, field),
-                        *(getattr(change, field) if added else ()),
-                    )
-                    if added or value not in getattr(change, field)
-                )
-                for field in ROIChoicesConfig.model_fields
-            }
-        )
-        for editor in self._roi_metadata_editors:
-            editor.set_choices(self._roi_choices)
         verb = "Added to" if added else "Removed from"
         if self._demo_only:
             return
