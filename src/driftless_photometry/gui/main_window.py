@@ -6,7 +6,6 @@ import hashlib
 import json
 import time
 import traceback
-import weakref
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
@@ -16,7 +15,6 @@ import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import (
     QEvent,
-    QObject,
     QRectF,
     QSignalBlocker,
     QSize,
@@ -93,7 +91,6 @@ from driftless_photometry.config import (
 from driftless_photometry.diagnostics import FinalizationProgress, FinalizationStage
 from driftless_photometry.domain import NOTE_MAX_CHARACTERS, EventMark, InvalidTimeInterval, TTLEdge
 from driftless_photometry.hardware import StartCondition
-from driftless_photometry.hardware.rwd_controller_protocol import trigger_period_s
 from driftless_photometry.live_trace import LiveTracePoint
 from driftless_photometry.power import KeepAwake
 from driftless_photometry.roi import extract_circular_rois, rois_for_camera
@@ -118,6 +115,7 @@ from driftless_photometry.storage.session_folder import MISSING_ANIMAL_ID
 
 from .bleach import BleachDialog, BleachPlan, BleachRecord, led_duty_fraction
 from .branding import logo_path
+from .camera_panel import CameraSettingsPanel
 from .choice_combo import ChoiceCombo
 from .crosstalk import CrosstalkDialog
 from .error_log import log_failure
@@ -132,11 +130,10 @@ from .plot_interaction import (
     disable_si_prefix,
 )
 from .rwd_panel import RWDHardwarePanel
+from .slider_entry import SliderEntryLink
 from .slots import button_slot, slot
 from .stop_watchdog import SAVING_WATCHDOG_S, STOP_WATCHDOG_S, StopWatchdog
 from .theme import PLOT_COLORS, load_theme, save_theme, stylesheet
-from .timing_diagram import TimingDiagram
-from .timing_diagram import plan_for as timing_plan_for
 from .trace_display import (
     HORIZONS,
     MAX_DISPLAY_POINTS,
@@ -213,10 +210,8 @@ _RWD_MODE_HINT = (
 )
 GUI_STALL_LOG_S = 10.0
 """Window stalls at least this long are written to the error log."""
-_MAX_GAIN_DB = 48.0
 _RWD_ROI_DIAMETER_PX = (40.0, 544.0)
 """OFRS's ROI diameter range on the 728 x 544 RWD cameras."""
-"""Gain range of the Alvium 1800 U-040m and the Thorlabs CS505MU."""
 
 
 class SummaryCard(QWidget):
@@ -316,32 +311,6 @@ class ROIMetadataEditor(QWidget):
 _SIGNAL_WARNING_COLOR = "#ffb454"
 _INVALID_SPAN_RGBA = (224, 68, 80, 45)
 _MAX_INVALID_GRAPHICS = 500
-
-
-class _SliderEntryLink(QObject):
-    """Keeps an integer slider and the spin box showing its value in step.
-
-    ``steps_per_unit`` slider steps make one unit of the spin box (10 for 0.1 dB or 0.1 %,
-    100 for 0.01 V). Signals connect to QObject methods, never to lambdas or partials,
-    which macOS with Python 3.13.16 and PySide6 6.8.3 dropped; see ``slots``.
-    """
-
-    def __init__(self, slider: QSlider, spin: QDoubleSpinBox, steps_per_unit: int = 10) -> None:
-        super().__init__(spin)
-        # Weak: a strong reference to its own parent would form a collectable cycle.
-        self._slider = weakref.ref(slider)
-        self._spin = weakref.ref(spin)
-        self._steps_per_unit = steps_per_unit
-
-    def slider_moved(self, steps: int) -> None:
-        spin = self._spin()
-        if spin is not None:
-            spin.setValue(steps / self._steps_per_unit)
-
-    def spin_changed(self, value: float) -> None:
-        slider = self._slider()
-        if slider is not None:
-            slider.setValue(round(value * self._steps_per_unit))
 
 
 class _StayOpenMenu(QMenu):
@@ -762,9 +731,6 @@ class MainWindow(QMainWindow):
             str, tuple[dict[Wavelength, QCheckBox], dict[Wavelength, QSlider], QGroupBox]
         ] = {}
         self._channel_entries: dict[str, dict[Wavelength, QDoubleSpinBox]] = {}
-        # Frame rate and exposure from before an LED selection's cap lowered them.
-        self._frame_rate_cap_hz: int | None = None
-        self._timing_before_cap: tuple[int, float] | None = None
         for profile in (CUSTOM_PROFILE, RWD_PROFILE):
             controls_layout.addWidget(self._build_channel_group(profile))
         self.events_group = self._build_events_group()
@@ -1307,9 +1273,7 @@ class MainWindow(QMainWindow):
             entry.setToolTip(
                 f"Type the {int(wavelength)} nm LED {noun} and press Enter, or drag the slider."
             )
-            link = _SliderEntryLink(slider, entry, scale)
-            slider.valueChanged.connect(link.slider_moved)
-            entry.valueChanged.connect(link.spin_changed)
+            SliderEntryLink(slider, entry, scale)
             row = QWidget()
             row_layout = QVBoxLayout(row)
             row_layout.setContentsMargins(0, 0, 0, 0)
@@ -1320,8 +1284,7 @@ class MainWindow(QMainWindow):
             row_layout.addLayout(heading)
             row_layout.addWidget(slider)
             layout.addWidget(row)
-            check.toggled.connect(self._update_timing_preview)
-            check.toggled.connect(self._apply_frame_rate_cap)
+            check.toggled.connect(self._on_led_selection_changed)
             checks[wavelength] = check
             sliders[wavelength] = slider
             entries[wavelength] = entry
@@ -1385,170 +1348,31 @@ class MainWindow(QMainWindow):
             # Circles from the other sensor do not fit; lay fibers out again for this one.
             self._rebuild_roi_items()
 
-    def _build_camera_settings_group(self) -> QGroupBox:
-        group = QGroupBox("Camera settings")
-        self.camera_settings_group = group
-        form = QFormLayout(group)
-        self.fps_spin = QSpinBox()
-        self.fps_spin.setSuffix(" Hz")
-        self.fps_spin.setToolTip("Total trigger rate, shared by the enabled LEDs")
-        self.exposure_spin = QDoubleSpinBox()
-        self.exposure_spin.setDecimals(2)
-        self.exposure_spin.setSingleStep(0.5)
-        self.exposure_spin.setSuffix(" ms")
-        self.exposure_max_button = QPushButton("Max")
-        self.exposure_max_button.setToolTip("Use the longest exposure this frame rate allows")
-        self.exposure_max_button.clicked.connect(self._set_maximum_exposure)
-        exposure_row = QWidget()
-        exposure_layout = QHBoxLayout(exposure_row)
-        exposure_layout.setContentsMargins(0, 0, 0, 0)
-        exposure_layout.addWidget(self.exposure_spin, stretch=1)
-        exposure_layout.addWidget(self.exposure_max_button)
-        gain_row, self.gain_slider, self.gain_spin = _gain_control()
-        gain2_row, self.gain2_slider, self.gain2_spin = _gain_control()
-        self._gain2_row = gain2_row
-        form.addRow("Frame rate", self.fps_spin)
-        form.addRow("Exposure", exposure_row)
-        form.addRow("Gain", gain_row)
-        form.addRow("Gain, camera 2", gain2_row)
-        self._camera_form = form
-        self.camera_settings_hint = QLabel()
-        self.camera_settings_hint.setObjectName("hint")
-        self.camera_settings_hint.setWordWrap(True)
-        form.addRow(self.camera_settings_hint)
-        self.timing_diagram = TimingDiagram(_WAVELENGTH_COLORS)
-        form.addRow(self.timing_diagram)
-        self.timing_summary = QLabel()
-        self.timing_summary.setObjectName("hint")
-        self.timing_summary.setWordWrap(True)
-        form.addRow(self.timing_summary)
-        self.fps_spin.valueChanged.connect(self._on_camera_timing_changed)
-        self.exposure_spin.valueChanged.connect(self._on_camera_timing_changed)
-        self.gain_spin.valueChanged.connect(slot(self.gain_spin, self._on_gain_changed, camera=1))
-        self.gain2_spin.valueChanged.connect(slot(self.gain2_spin, self._on_gain_changed, camera=2))
-        return group
+    def _build_camera_settings_group(self) -> CameraSettingsPanel:
+        panel = CameraSettingsPanel(_WAVELENGTH_COLORS)
+        panel.timing_changed.connect(self._on_camera_timing_changed)
+        panel.gain_changed.connect(self._on_gain_changed)
+        return panel
+
+    def _selected_leds(self) -> list[Wavelength]:
+        """The LEDs ticked for the active system."""
+
+        controls = self._channel_controls.get(self._active_profile.kind)
+        if controls is None:
+            return []
+        return [wavelength for wavelength, check in controls[0].items() if check.isChecked()]
 
     def _configure_camera_controls(self, profile: SystemProfile) -> None:
-        if not hasattr(self, "fps_spin"):
-            return
-        # Each RWD camera images different wavelengths, so each has its own gain.
-        two = profile.camera_count > 1
-        self._camera_form.setRowVisible(self._gain2_row, two)
-        self._camera_form.labelForField(self.gain_slider.parentWidget()).setText(
-            "Gain, camera 1" if two else "Gain"
-        )
-        blockers = [QSignalBlocker(w) for w in (self.fps_spin, self.exposure_spin)]
-        low, high = profile.frame_rate_range_hz or (1.0, 500.0)
-        self.fps_spin.setRange(int(low), int(high))
-        minimum_us = profile.minimum_exposure_us or 10.0
-        self.exposure_spin.setMinimum(minimum_us / 1000)
-        self._frame_rate_cap_hz = None
-        self._timing_before_cap = None
-        del blockers
-        self._apply_frame_rate_cap()
+        if hasattr(self, "camera_settings_group"):
+            self.camera_settings_group.configure(profile, self._selected_leds())
 
     def _load_camera_controls(self, camera: CameraConfig) -> None:
-        if not hasattr(self, "fps_spin"):
-            return
-        widgets = (self.fps_spin, self.exposure_spin, self.gain_spin, self.gain2_spin)
-        blockers = [QSignalBlocker(w) for w in widgets]
-        # Load the saved rate in full; the LED selection's cap is applied afterwards.
-        _low, high = self._active_profile.frame_rate_range_hz or (1.0, 500.0)
-        self.fps_spin.setMaximum(int(high))
-        self._frame_rate_cap_hz = None
-        self._timing_before_cap = None
-        self.fps_spin.setValue(round(camera.requested_fps))
-        self._update_exposure_limits()
-        self.exposure_spin.setValue(camera.exposure_us / 1000)
-        self.gain_spin.setValue(camera.gain)
-        self.gain2_spin.setValue(camera.gain_for(2))
-        for spin, slider in (
-            (self.gain_spin, self.gain_slider),
-            (self.gain2_spin, self.gain2_slider),
-        ):
-            slider_blocker = QSignalBlocker(slider)
-            slider.setValue(round(spin.value() * 10))
-            del slider_blocker
-        del blockers
-        self._apply_frame_rate_cap()
+        if hasattr(self, "camera_settings_group"):
+            self.camera_settings_group.load(camera)
 
-    def _apply_frame_rate_cap(self, *_args: object) -> None:
-        """Hold the frame rate under the cap of the selected LEDs, restoring it after.
-
-        RWD runs two LEDs at up to 80 Hz. Selecting two lowers a faster rate to the cap
-        and remembers the rate and exposure; leaving that selection restores both
-        unless the operator changed the rate in between.
-        """
-
-        profile = self._active_profile
-        if not hasattr(self, "fps_spin") or profile.kind not in self._channel_controls:
-            return
-        checks = self._channel_controls[profile.kind][0]
-        selected = [wavelength for wavelength, check in checks.items() if check.isChecked()]
-        cap = profile.maximum_frame_rate_hz(selected)
-        _low, high = profile.frame_rate_range_hz or (1.0, 500.0)
-        if cap is not None:
-            cap_hz = int(cap)
-            if self.fps_spin.value() > cap_hz and self._timing_before_cap is None:
-                self._timing_before_cap = (self.fps_spin.value(), self.exposure_spin.value())
-            self._frame_rate_cap_hz = cap_hz
-            self.fps_spin.setMaximum(cap_hz)  # lowers a faster rate through valueChanged
-        else:
-            saved = self._timing_before_cap
-            restore = saved is not None and self.fps_spin.value() == self._frame_rate_cap_hz
-            self._frame_rate_cap_hz = None
-            self._timing_before_cap = None
-            self.fps_spin.setMaximum(int(high))
-            if restore and saved is not None:
-                fps, exposure_ms = saved
-                self.fps_spin.setValue(fps)
-                self._update_exposure_limits()
-                self.exposure_spin.setValue(exposure_ms)
-        self._update_exposure_limits()
-
-    def _update_exposure_limits(self) -> None:
-        profile = self._active_profile
-        fps = self.fps_spin.value()
-        ceiling_us = profile.maximum_exposure_us(fps)
-        maximum_ms = 1000.0 if ceiling_us is None else ceiling_us / 1000
-        self.exposure_spin.setMaximum(maximum_ms)
-        if ceiling_us is None:
-            text = f"One frame every {1000 / fps:.2f} ms."
-        else:
-            text = (
-                f"At {fps} Hz the exposure can be {self.exposure_spin.minimum():g} to "
-                f"{maximum_ms:.2f} ms; the RWD manual recommends the maximum."
-            )
-        if self._frame_rate_cap_hz is not None:
-            text += (
-                f" With two LEDs the frame rate is held at {self._frame_rate_cap_hz} Hz or "
-                "below; the earlier rate returns when one or three LEDs are selected."
-            )
-        self.camera_settings_hint.setText(
-            text + " Raise the gain to find and focus the fiber face, then record at 0 dB."
-        )
-        self._update_timing_preview()
-
-    def _update_timing_preview(self, *_args: object) -> None:
-        """Draw the RWD LED and camera timing for the current settings (RWD only)."""
-
-        if not hasattr(self, "timing_diagram"):
-            return
-        rwd = self._is_rwd_mode() and RWD_PROFILE.kind in self._channel_controls
-        self.timing_diagram.setVisible(rwd)
-        self.timing_summary.setVisible(rwd)
-        if not rwd:
-            return
-        checks = self._channel_controls[RWD_PROFILE.kind][0]
-        wavelengths = [int(w) for w, check in checks.items() if check.isChecked()]
-        plan = timing_plan_for(
-            wavelengths,
-            trigger_period_s(self.fps_spin.value()),
-            self.exposure_spin.value() / 1000,
-            {int(w): RWD_PROFILE.camera_for(w) for w in RWD_PROFILE.wavelengths},
-        )
-        self.timing_diagram.set_plan(plan)
-        self.timing_summary.setText(plan.summary())
+    def _on_led_selection_changed(self, *_args: object) -> None:
+        if hasattr(self, "camera_settings_group"):
+            self.camera_settings_group.set_leds(self._selected_leds())
 
     def _camera_from_controls(self) -> CameraConfig:
         camera = self._session_template.camera
@@ -1557,28 +1381,20 @@ class MainWindow(QMainWindow):
             update["raw_capture"] = self.raw_checkbox.isChecked()
         if self._camera_controls_ready:
             update.update(
-                requested_fps=float(self.fps_spin.value()),
-                exposure_us=max(1, round(self.exposure_spin.value() * 1000)),
-                gain=float(self.gain_spin.value()),
-                # None means "same as camera 1", so matching gains round-trip unchanged.
-                camera2_gain=(
-                    float(self.gain2_spin.value())
-                    if self._active_profile.camera_count > 1
-                    and self.gain2_spin.value() != self.gain_spin.value()
-                    else None
-                ),
+                self.camera_settings_group.camera_update(
+                    two_cameras=self._active_profile.camera_count > 1
+                )
             )
         return camera.model_copy(update=update)
 
-    def _on_camera_timing_changed(self, *_args: object) -> None:
-        self._update_exposure_limits()
+    def _on_camera_timing_changed(self) -> None:
         self._invalidate_preview()
         if self._operation_kind == "live" and self._worker is not None:
             # The board and cameras take timing only at the start of a session.
             self._restart_live_view = True
             self.stop_recording()
 
-    def _on_gain_changed(self, value: float, camera: int = 1) -> None:
+    def _on_gain_changed(self, value: float, camera: int) -> None:
         self._invalidate_preview()
         if self._operation_kind == "live" and isinstance(self._worker, LiveViewWorker):
             # On a one-camera system the single gain applies to its only camera.
@@ -1605,7 +1421,6 @@ class MainWindow(QMainWindow):
         self._use_profile_camera(profile)
         self._sync_camera2_items()
         self._rebuild_marker_buttons()
-        self._update_timing_preview()
         self._enforce_diameter_limits()
         self._sync_diameter_controls()
         two_cameras = profile.camera_count > 1
@@ -1841,7 +1656,8 @@ class MainWindow(QMainWindow):
         left.setMaximumWidth(470)
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.addWidget(self._build_camera_settings_group())
+        self.camera_settings_group = self._build_camera_settings_group()
+        left_layout.addWidget(self.camera_settings_group)
         fibers_group = QGroupBox("Fiber array")
         left_layout.addWidget(fibers_group, stretch=1)
         fibers_layout = QVBoxLayout(fibers_group)
@@ -1975,9 +1791,6 @@ class MainWindow(QMainWindow):
         self._settings_widgets.append(fibers_group)
         self._rebuild_roi_metadata(fiber_count)
         return page
-
-    def _set_maximum_exposure(self, *_args: object) -> None:
-        self.exposure_spin.setValue(self.exposure_spin.maximum())
 
     def _show_all_trace_rows(self, *_args: object) -> None:
         self._set_hidden_trace_rows(set())
@@ -4924,37 +4737,6 @@ def _label_trace_axis(plot: pg.PlotItem, *, dff: bool) -> None:
     else:
         plot.setLabel("left", "Mean pixel intensity", units="counts")
     disable_si_prefix(plot.getAxis("left"))
-
-
-def _gain_control() -> tuple[QWidget, QSlider, QDoubleSpinBox]:
-    """A gain slider in 0.1 dB steps with its typed value beside it, kept in sync."""
-
-    tip = (
-        "Camera gain. Raise it to find and focus the fiber face; record at 0 dB, since "
-        "gain does not improve the signal-to-noise ratio."
-    )
-    spin = QDoubleSpinBox()
-    spin.setRange(0.0, _MAX_GAIN_DB)
-    spin.setDecimals(1)
-    spin.setSingleStep(1.0)
-    spin.setSuffix(" dB")
-    spin.setMaximumWidth(90)
-    spin.setToolTip(tip)
-    slider = QSlider(Qt.Orientation.Horizontal)
-    slider.setRange(0, round(_MAX_GAIN_DB * 10))
-    slider.setSingleStep(1)
-    slider.setPageStep(10)
-    slider.setToolTip(tip)
-    # Bound methods of a QObject, not lambdas: see _SliderEntryLink.
-    link = _SliderEntryLink(slider, spin)
-    slider.valueChanged.connect(link.slider_moved)
-    spin.valueChanged.connect(link.spin_changed)
-    row = QWidget()
-    layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.addWidget(slider, stretch=1)
-    layout.addWidget(spin)
-    return row, slider, spin
 
 
 _TTL_LINE_COLORS = {1: "#ffb454", 2: "#b98cf2", 3: "#ff8c42", 4: "#5ad1c9"}
