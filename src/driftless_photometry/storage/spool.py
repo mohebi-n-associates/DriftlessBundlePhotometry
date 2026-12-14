@@ -35,9 +35,9 @@ from driftless_photometry.domain import (
     InvalidTimeInterval,
     MeanReferenceImage,
     SystemEvent,
-    TraceColumns,
     TraceSample,
     TTLEdge,
+    WavelengthSourceColumn,
 )
 from driftless_photometry.provenance import (
     RuntimeProvenance,
@@ -644,26 +644,27 @@ _FRAME_FIELDS = (
     "values",
     "saturation_fractions",
 )
-_SOURCE_NAMES = np.asarray(
-    [WAVELENGTH_SOURCE_NAMES[code] for code in sorted(WAVELENGTH_SOURCE_NAMES)], dtype=object
-)
 
 
 def _fill_frame_columns(
     data: AcquisitionData, parts: dict[str, list[np.ndarray]], config: SessionConfig
 ) -> None:
-    """Hold every frame field as one column, and each wavelength's trace as columns.
+    """Hold every frame field as one column of a narrow dtype.
 
     Per-frame Python objects took about 930 bytes per exposure, about 9 GB for a 22 h
-    recording at 120 Hz; columns take under 200 bytes.
+    recording at 120 Hz. Columns keep the spool's own narrow dtypes where widening
+    would only cost memory (wavelengths, cameras, sources, commanded intensities), and
+    traces are views of them rather than per-wavelength copies. Each field's chunk
+    arrays are released as soon as they are joined.
     """
 
     roi_count = len(config.enabled_rois)
 
-    def joined(name: str, dtype, empty_shape=(0,)) -> np.ndarray:
-        if not parts.get(name):
-            return np.empty(empty_shape, dtype=dtype)
-        return np.concatenate(parts[name]).astype(dtype, copy=False)
+    def joined(name: str, dtype=None, empty_shape=(0,)) -> np.ndarray:
+        chunks = parts.pop(name, None)
+        if not chunks:
+            return np.empty(empty_shape, dtype=np.float64 if dtype is None else dtype)
+        return np.concatenate(chunks, dtype=dtype, casting="unsafe")
 
     sequences = joined("sequences", np.int64)
     timestamps = joined("timestamps_s", np.float64)
@@ -671,6 +672,8 @@ def _fill_frame_columns(
         steps = np.diff(sequences)
         if sequences[0] < 0 or np.any(steps <= 0):
             raise SpoolError("controller sequences are not strictly increasing")
+        gaps = (np.flatnonzero(steps > 1) + 1).tolist()
+        del steps
         # A gap in the controller's exposure sequence is a dropped frame, and an
         # invalid span from the frame before it (none before the first frame).
         if sequences[0] > 0:
@@ -682,7 +685,7 @@ def _fill_frame_columns(
                     missing_count=int(sequences[0]),
                 )
             )
-        for index in (np.flatnonzero(steps > 1) + 1).tolist():
+        for index in gaps:
             expected = int(sequences[index - 1]) + 1
             observed = int(sequences[index])
             data.dropped_frames.append(
@@ -701,44 +704,31 @@ def _fill_frame_columns(
                     source_event="controller_sequence_gap",
                 )
             )
-    frame_ids = joined("frame_ids", np.int64)
-    ticks = joined("controller_ticks_us", np.int64)
-    wavelengths = joined("wavelengths_nm", np.int64)
-    values = joined("values", np.float32, (0, roi_count))
-    saturation = joined("saturation_fractions", np.float32, (0, roi_count))
-    codes = joined("wavelength_sources", np.int64)
-    count = len(frame_ids)
-    data.frame_ids = Column(frame_ids)
-    data.frame_timestamps_s = Column(timestamps)
     data.frame_sequences = Column(sequences)
-    data.frame_ticks_us = Column(ticks)
-    data.frame_wavelengths_nm = Column(wavelengths)
-    data.frame_commanded_voltages_v = Column(joined("commanded_voltages_v", np.float64))
-    data.frame_commanded_power_percent = Column(joined("commanded_power_percent", np.float64))
-    data.frame_camera_indices = Column(joined("camera_indices", np.int64))
-    if np.any((codes < 0) | (codes >= len(_SOURCE_NAMES))):
+    data.frame_timestamps_s = Column(timestamps)
+    data.frame_ids = Column(joined("frame_ids", np.int64))
+    count = len(data.frame_ids)
+    data.frame_ticks_us = Column(joined("controller_ticks_us", np.int64))
+    data.frame_wavelengths_nm = Column(joined("wavelengths_nm", np.uint16))
+    # float32 as spooled (float64 for spools older than schema 2); NWB widens them.
+    data.frame_commanded_voltages_v = Column(joined("commanded_voltages_v"))
+    data.frame_commanded_power_percent = Column(joined("commanded_power_percent"))
+    data.frame_camera_indices = Column(joined("camera_indices", np.uint8))
+    codes = joined("wavelength_sources")
+    if len(codes) and (codes.min() < 0 or codes.max() >= len(WAVELENGTH_SOURCE_NAMES)):
         raise SpoolError("spool holds an unknown wavelength source code")
-    data.frame_wavelength_sources = Column(_SOURCE_NAMES[codes])
+    data.frame_wavelength_sources = WavelengthSourceColumn(codes.astype(np.uint8, copy=False))
     data.frame_camera_timestamps_ns = Column(joined("camera_timestamps_ns", np.int64))
     data.frame_host_received_s = Column(joined("host_received_s", np.float64))
-    data.frame_saturation_fractions = Column(saturation)
+    data.frame_values = Column(joined("values", np.float32, (0, roi_count)))
+    data.frame_saturation_fractions = Column(
+        joined("saturation_fractions", np.float32, (0, roi_count))
+    )
     data.frame_saved_indices = Column(
         np.arange(count, dtype=np.int64)
         if config.camera.raw_capture
         else np.full(count, -1, dtype=np.int64)
     )
-    for value in np.unique(wavelengths).tolist():
-        wavelength = Wavelength(value)
-        selected = wavelengths == value
-        data.traces[wavelength] = TraceColumns(
-            wavelength,
-            timestamps_s=timestamps[selected],
-            frame_ids=frame_ids[selected],
-            sequences=sequences[selected],
-            controller_ticks_us=ticks[selected],
-            values=values[selected],
-            saturation_fractions=saturation[selected],
-        )
 
 
 def load_session_spool(path: Path, *, salvage: bool = False) -> LoadedSpool:

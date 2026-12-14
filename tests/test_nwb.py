@@ -701,3 +701,129 @@ def test_event_tables_that_grow_with_the_recording_are_written_column_wise(
         assert marks["duration"].data[:].tolist() == [1.5]
         assert marks["duration"].description.startswith("The duration of each event")
         assert events["dropped_frame_events"]["missing_count"].data[:].tolist() == [2]
+
+
+def _long_recording(frames: int, config: SessionConfig):
+    """Frame columns as a spool load holds them, built directly so the test stays fast."""
+
+    from driftless_photometry.domain import Column, WavelengthSourceColumn
+
+    data = AcquisitionData()
+    rois = len(config.enabled_rois)
+    index = np.arange(frames, dtype=np.int64)
+    data.frame_ids = Column(index + 1)
+    data.frame_timestamps_s = Column(index / 120)
+    data.frame_sequences = Column(index.copy())
+    data.frame_ticks_us = Column(index * 8333)
+    wavelengths = np.asarray([int(w) for w in CUSTOM_PROFILE.wavelengths], dtype=np.uint16)
+    data.frame_wavelengths_nm = Column(wavelengths[index % 3])
+    data.frame_commanded_voltages_v = Column(np.full(frames, 1.25, dtype=np.float32))
+    data.frame_commanded_power_percent = Column(np.full(frames, np.nan, dtype=np.float32))
+    data.frame_camera_indices = Column(np.ones(frames, dtype=np.uint8))
+    data.frame_wavelength_sources = WavelengthSourceColumn(np.zeros(frames, dtype=np.uint8))
+    data.frame_camera_timestamps_ns = Column(np.full(frames, -1, dtype=np.int64))
+    data.frame_host_received_s = Column(index / 120 + 0.001)
+    data.frame_values = Column(np.full((frames, rois), 100.0, dtype=np.float32))
+    data.frame_saturation_fractions = Column(np.zeros((frames, rois), dtype=np.float32))
+    data.frame_saved_indices = Column(np.full(frames, -1, dtype=np.int64))
+    return data
+
+
+def test_saving_holds_a_bounded_amount_of_memory_per_frame(tmp_path: Path, monkeypatch) -> None:
+    # Audit S7: finalization memory grew with recording length. Saving widened the held
+    # columns again in every ROI file, and each file's copies stayed alive in its NWB
+    # container tree until Python's cycle collector ran, so they piled up across files;
+    # verification then read each stored column back whole. For three ROIs that came to
+    # about 130 B per frame above the loaded data (0.4.99); now about 80: 46 for the
+    # per-exposure arrays shared by every file and 12 per file.
+    #
+    # Measured as a slope across two lengths, since a file's fixed cost is larger than a
+    # short recording's per-frame cost. PyNWB validation and the NWB Inspector are
+    # stubbed out: they read the file back with a fixed ~10 MB cost that would hide the
+    # slope. The cycle collector is off while measuring, as it can be for the whole save
+    # under the GUI's collector, so leftovers from earlier files count.
+    import gc
+    import tracemalloc
+
+    from driftless_photometry.storage import nwb as nwb_module
+
+    monkeypatch.setattr(nwb_module, "validate", lambda path: [])
+    monkeypatch.setattr(nwb_module, "inspect_nwbfile", lambda *args, **kwargs: iter(()))
+
+    def write_peak(name: str, frames: int) -> int:
+        config = demo_config(tmp_path / name, fiber_count=3, width_px=16, height_px=12)
+        data = _long_recording(frames, config)
+        image = np.zeros((12, 16), dtype=np.uint16)
+        gc.collect()
+        gc.disable()
+        tracemalloc.start()
+        try:
+            held = tracemalloc.get_traced_memory()[0]
+            reports = write_session_nwbs(config, data, calibration_image=image)
+            peak = tracemalloc.get_traced_memory()[1] - held
+        finally:
+            tracemalloc.stop()
+            gc.enable()
+        assert reports[0].frame_count == frames
+        return peak
+
+    write_peak("warm", 1_000)  # loads the NWB namespaces once
+    small, large = 5_000, 45_000
+    per_frame = (write_peak("large", large) - write_peak("small", small)) / (large - small)
+    assert per_frame < 100, f"saving holds {per_frame:.0f} B per frame"
+
+
+def test_verification_reads_stored_datasets_a_block_at_a_time(monkeypatch) -> None:
+    from driftless_photometry.storage import nwb as nwb_module
+
+    class Stored:
+        def __init__(self, array: np.ndarray) -> None:
+            self.array = array
+            self.requests: list[slice] = []
+
+        def __getitem__(self, key):
+            self.requests.append(key)
+            return self.array[key]
+
+    monkeypatch.setattr(nwb_module, "_VERIFY_BLOCK_ROWS", 4)
+    stored = Stored(np.arange(10, dtype=np.int64))
+    nwb_module._verify_blocks(stored, np.arange(10, dtype=np.uint16), "mismatch")
+    assert stored.requests == [slice(0, 4), slice(4, 8), slice(8, 10)]
+    floats = Stored(np.asarray([0.5, np.nan, 2.0]))
+    nwb_module._verify_blocks(floats, np.asarray([0.5, np.nan, 2.0], np.float32), "mismatch")
+    with pytest.raises(RuntimeError, match="mismatch"):
+        nwb_module._verify_blocks(Stored(np.arange(10)), np.r_[np.arange(9), 0], "mismatch")
+
+
+@pytest.mark.parametrize(
+    ("dataset", "message"),
+    [
+        ("events/camera_frames/host_received_s", "camera_frames.host_received_s mismatch"),
+        ("events/excitation_events/wavelength_nm", "excitation_events.wavelength_nm mismatch"),
+        ("acquisition/raw_fluorescence_565/data", "trace values mismatch"),
+        ("acquisition/camera_frames/timestamps", "raw frame timestamps mismatch"),
+        ("stimulus/presentation/led_470_commanded_voltage/data", "intensity mismatch"),
+    ],
+)
+def test_block_verification_finds_a_change_in_the_last_block(
+    tmp_path: Path, monkeypatch, dataset: str, message: str
+) -> None:
+    import shutil
+
+    from driftless_photometry.storage import nwb as nwb_module
+
+    monkeypatch.setattr(nwb_module, "_VERIFY_BLOCK_ROWS", 1)
+    config, data, frames = _golden_data(tmp_path, raw_capture=True)
+    images = {w: frames[i] for i, w in enumerate(CUSTOM_PROFILE.wavelengths)}
+    reports = write_session_nwbs(
+        config, data, frames=frames, calibration_image=frames[0], wavelength_images=images
+    )
+    changed = tmp_path / "changed.nwb"
+    shutil.copy(reports[0].path, changed)
+    with h5py.File(changed, "r+") as handle:
+        handle[dataset][-1] += 1
+
+    with pytest.raises(RuntimeError, match=message):
+        nwb_module._round_trip_verify(
+            changed, config, data, frames, images, 0, calibration_image=frames[0]
+        )

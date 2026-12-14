@@ -9,7 +9,7 @@ only when its exit criteria are supported by automated tests and, where required
 physical measurements. Simulator results never count as physical hardware
 validation.
 
-**Current baseline:** 0.4.101
+**Current baseline:** 0.4.102
 
 **Last updated:** 2026-12-14
 
@@ -76,6 +76,18 @@ operator recovery controls. Their automated evidence does not close hardware gat
   17 %, but it runs on the worker thread, where collecting Qt objects deadlocks
   (`gui.gc_thread`), so it was withdrawn. The streaming finalizer is still needed for
   day-long recordings.
+  0.4.98–0.4.102 (audit S7): event tables are built column-wise; recording data are
+  held as narrow NumPy columns with traces as views; the 64-bit arrays NWB stores are
+  built once for all ROI files; verification reads stored datasets in blocks. Measured
+  2026-12-14 (same spool type, 9 ROIs, macOS). Python-tracked memory per frame: loading
+  peaks at 146 B instead of 413, and saving adds 105 B instead of 215. Fresh-process
+  peak RSS per frame, between 100 000 and 300 000 frames: 1.2 kB instead of 1.7 kB.
+  Tests bound loading (under 160 B per frame for one ROI) and saving (under 100 B per
+  frame for three ROIs, with the cycle collector off). Still open: each ROI file's
+  container trees (written and read back) stay alive until Python's cycle collector
+  runs. With a collection after each file, peak RSS at 300 000 frames was 455 MB
+  instead of 590. Most of the remaining RSS growth is outside Python-tracked memory
+  (HDF5 and the allocator). The exit criterion above is not met.
 - **Hardware required, RWD reliability:** revalidate the causal first-arrival bound
   at the supported rates and under USB contention; deliberately lose the first
   frame/trigger. Exercise a failed off acknowledgement, sparse TTL stop, cancellation
