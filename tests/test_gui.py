@@ -2628,7 +2628,7 @@ def test_gui_overdue_stop_names_the_spool_and_recovery_and_keeps_the_dump(
 
 
 def _patched_update_check(monkeypatch, result):
-    from driftless_photometry.gui import main_window as main_window_module
+    from driftless_photometry.gui import update_prompt
 
     calls: list[int] = []
 
@@ -2636,8 +2636,8 @@ def _patched_update_check(monkeypatch, result):
         calls.append(1)
         return result
 
-    monkeypatch.setattr(main_window_module, "check_for_update", fake_check)
-    monkeypatch.setattr(main_window_module, "UPDATE_CHECK_DELAY_MS", 0)
+    monkeypatch.setattr(update_prompt, "check_for_update", fake_check)
+    monkeypatch.setattr(update_prompt, "UPDATE_CHECK_DELAY_MS", 0)
     return calls
 
 
@@ -2651,12 +2651,12 @@ def test_gui_startup_notice_offers_an_update_and_can_be_switched_off(
     window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
     qtbot.addWidget(window)
 
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
-    box = window._update_box
+    qtbot.waitUntil(lambda: window.updates.box is not None, timeout=WAIT_MS)
+    box = window.updates.box
     assert "DBF 0.4.40 is available" in box.text()
     assert "update 0.4.40" in window.version_badge.text()
-    assert not window.update_startup_checkbox.isChecked()
-    window.update_startup_checkbox.setChecked(True)  # "Don't check ... when DBF starts"
+    assert not window.updates.startup_checkbox.isChecked()
+    window.updates.startup_checkbox.setChecked(True)  # "Don't check ... when DBF starts"
     box.done(0)
     assert load_preference(CHECK_UPDATES_AT_STARTUP, True) is False
 
@@ -2664,7 +2664,7 @@ def test_gui_startup_notice_offers_an_update_and_can_be_switched_off(
     qtbot.addWidget(again)
     qtbot.wait(100)
     assert calls == [1]  # the second start did not look online
-    assert again._update_box is None
+    assert again.updates.box is None
 
 
 def test_gui_check_for_updates_button_always_answers(qtbot, tmp_path: Path, monkeypatch) -> None:
@@ -2673,20 +2673,20 @@ def test_gui_check_for_updates_button_always_answers(qtbot, tmp_path: Path, monk
     _patched_update_check(monkeypatch, UpdateCheck("0.4.40", "0.4.40"))
     window = MainWindow(output_directory=tmp_path)  # tests never check at startup
     qtbot.addWidget(window)
-    assert window._update_box is None
+    assert window.updates.box is None
 
     window.update_button.click()
 
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
-    assert "is up to date" in window._update_box.text()
+    qtbot.waitUntil(lambda: window.updates.box is not None, timeout=WAIT_MS)
+    assert "is up to date" in window.updates.box.text()
     assert window.update_button.isEnabled()
-    window._update_box.done(0)
+    window.updates.box.done(0)
 
     _patched_update_check(monkeypatch, UpdateCheck("0.4.40", None, "OSError: offline"))
     window.update_button.click()
-    qtbot.waitUntil(lambda: window._update_box is not None, timeout=WAIT_MS)
-    assert "could not check" in window._update_box.text()
-    window._update_box.done(0)
+    qtbot.waitUntil(lambda: window.updates.box is not None, timeout=WAIT_MS)
+    assert "could not check" in window.updates.box.text()
+    window.updates.box.done(0)
 
 
 def test_gui_startup_check_stays_quiet_when_up_to_date_or_offline(
@@ -2698,8 +2698,8 @@ def test_gui_startup_check_stays_quiet_when_up_to_date_or_offline(
     window = MainWindow(output_directory=tmp_path, check_updates_at_startup=True)
     qtbot.addWidget(window)
 
-    qtbot.waitUntil(lambda: window.last_update_check is not None, timeout=WAIT_MS)
-    assert calls == [1] and window._update_box is None
+    qtbot.waitUntil(lambda: window.updates.last_check is not None, timeout=WAIT_MS)
+    assert calls == [1] and window.updates.box is None
     demo = MainWindow(output_directory=tmp_path, check_updates_at_startup=True, demo_only=True)
     qtbot.addWidget(demo)
     qtbot.wait(100)
@@ -3090,3 +3090,22 @@ def test_invalid_spans_reach_the_display_and_are_shaded_on_every_row(qtbot, tmp_
 
     window._prepare_trace_curves(config)  # a new run starts clean
     assert window._invalid_spans == [] and window._invalid_items == {}
+
+
+def test_gui_startup_update_notice_waits_while_an_operation_runs(
+    qtbot, tmp_path: Path, monkeypatch
+) -> None:
+    from driftless_photometry.updates import UpdateCheck
+
+    _patched_update_check(monkeypatch, UpdateCheck("0.4.32", "0.4.40"))
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    window._device_thread = object()  # a hardware task is running
+
+    window.updates._check_quietly()
+
+    qtbot.waitUntil(lambda: window.updates.last_check is not None, timeout=WAIT_MS)
+    assert window.updates.box is None  # no window over a running operation
+    assert "DBF 0.4.40 is available (you have 0.4.32)" in window.statusBar().currentMessage()
+    assert "update 0.4.40" in window.version_badge.text()
+    window._device_thread = None

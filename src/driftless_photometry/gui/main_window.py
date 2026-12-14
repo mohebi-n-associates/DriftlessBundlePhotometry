@@ -4,13 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
 import time
 import traceback
 import weakref
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,13 +23,10 @@ from PySide6.QtCore import (
     Qt,
     QThread,
     QTimer,
-    QUrl,
-    Signal,
 )
 from PySide6.QtGui import (
     QAction,
     QCloseEvent,
-    QDesktopServices,
     QIcon,
     QKeySequence,
     QPixmap,
@@ -120,12 +115,6 @@ from driftless_photometry.snr import UPDATE_S as SNR_UPDATE_S
 from driftless_photometry.snr import WINDOW_S as SNR_WINDOW_S
 from driftless_photometry.snr import live_snr
 from driftless_photometry.storage.session_folder import MISSING_ANIMAL_ID
-from driftless_photometry.updates import (
-    RELEASES_URL,
-    UPGRADE_COMMAND,
-    UpdateCheck,
-    check_for_update,
-)
 
 from .bleach import BleachDialog, BleachPlan, BleachRecord, led_duty_fraction
 from .branding import logo_path
@@ -142,7 +131,6 @@ from .plot_interaction import (
     TraceViewBox,
     disable_si_prefix,
 )
-from .preferences import CHECK_UPDATES_AT_STARTUP, load_preference, save_preference
 from .rwd_panel import RWDHardwarePanel
 from .slots import button_slot, slot
 from .stop_watchdog import SAVING_WATCHDOG_S, STOP_WATCHDOG_S, StopWatchdog
@@ -157,6 +145,7 @@ from .trace_display import (
 )
 from .trace_markers import ShadedSpansItem, VerticalLinesItem
 from .trace_model import DFF_MODES, TraceStore, TraceView
+from .update_prompt import UpdatePrompt
 from .warmup import LEDWarmup, format_minutes
 from .wheel_guard import install_wheel_guard
 from .worker import (
@@ -366,23 +355,6 @@ class _StayOpenMenu(QMenu):
         super().mouseReleaseEvent(event)
 
 
-UPDATE_CHECK_DELAY_MS = 3000
-"""Startup update check runs this long after the window opens, off the GUI thread."""
-
-
-class _UpdateRelay(QObject):
-    """Carries an update check's result from its thread to the GUI thread (queued)."""
-
-    checked = Signal(object, bool)
-
-
-def _run_update_check(relay: _UpdateRelay, manual: bool) -> None:
-    result = check_for_update()
-    # RuntimeError: the window closed while the check ran.
-    with suppress(RuntimeError):
-        relay.checked.emit(result, manual)
-
-
 _MAX_EVENT_MARKS = 512
 """Event marks drawn at once; older ones leave the display (never the recording)."""
 
@@ -585,19 +557,17 @@ class MainWindow(QMainWindow):
         self._rebuild_roi_items()
         self._load_default_settings_at_startup()
         self._apply_source_mode()
-        self._update_relay = _UpdateRelay(self)
-        self._update_relay.checked.connect(self._on_update_checked)
-        self._update_check_running = False
-        self._update_box: QMessageBox | None = None
-        self.last_update_check: UpdateCheck | None = None
+        self.updates = UpdatePrompt(
+            self,
+            button=self.update_button,
+            badge=self.version_badge,
+            busy=self._operation_running,
+            status=self.statusBar().showMessage,
+        )
         # Only the real application looks online, never demo mode or tests, and only if
         # the operator has not switched the startup check off.
-        if (
-            check_updates_at_startup
-            and not demo_only
-            and load_preference(CHECK_UPDATES_AT_STARTUP, True)
-        ):
-            QTimer.singleShot(UPDATE_CHECK_DELAY_MS, self._start_startup_update_check)
+        if check_updates_at_startup and not demo_only:
+            self.updates.check_at_startup()
 
     def _remove_spin_box_buttons(self) -> None:
         for spin_box in self.findChildren(QAbstractSpinBox):
@@ -2019,96 +1989,10 @@ class MainWindow(QMainWindow):
     def check_for_updates(self) -> None:
         """Look for a newer release now and always report the answer."""
 
-        self._start_update_check(manual=True)
+        self.updates.check()
 
-    def _start_startup_update_check(self) -> None:
-        self._start_update_check(manual=False)
-
-    def _start_update_check(self, *, manual: bool) -> None:
-        if self._update_check_running:
-            return
-        self._update_check_running = True
-        self.update_button.setEnabled(False)
-        self.update_button.setText("Checking for updates…")
-        relay = self._update_relay  # the thread holds the relay only, never the window
-        threading.Thread(
-            target=_run_update_check, args=(relay, manual), name="dbf-update-check", daemon=True
-        ).start()
-
-    def _on_update_checked(self, result: UpdateCheck, manual: bool) -> None:
-        self._update_check_running = False
-        self.update_button.setEnabled(True)
-        self.update_button.setText("Check for updates…")
-        self.last_update_check = result
-        if result.update_available:
-            self.version_badge.setText(f"v{result.current} · update {result.latest}")
-            self.version_badge.setToolTip(
-                f"DBF {result.latest} is available; you have {result.current}. "
-                "Use Check for updates… for the download."
-            )
-        if not manual:
-            if not result.update_available:
-                return  # quiet at startup: up to date, or offline
-            if self._thread is not None or self._device_thread is not None:
-                # Never interrupt an operation with a window; the badge says it.
-                self.statusBar().showMessage(
-                    f"DBF {result.latest} is available (you have {result.current})"
-                )
-                return
-        self._show_update_box(result)
-
-    def _show_update_box(self, result: UpdateCheck) -> None:
-        if self._update_box is not None:
-            self._update_box.close()
-        box = QMessageBox(self)
-        box.setModal(False)
-        box.setWindowTitle("Software update")
-        if result.update_available:
-            box.setIcon(QMessageBox.Icon.Information)
-            box.setText(f"DBF {result.latest} is available. You have {result.current}.")
-            box.setInformativeText(
-                "On the acquisition PC, download and run the new Windows installer from "
-                "the release page; your settings and recordings are kept. With a Python "
-                f"installation, run:\n{UPGRADE_COMMAND}\nSee What's new for the changes. "
-                "Do not update during a recording."
-            )
-            self._update_download_button = box.addButton(
-                "Open download page", QMessageBox.ButtonRole.ActionRole
-            )
-        elif result.latest is not None:
-            box.setIcon(QMessageBox.Icon.Information)
-            box.setText(f"DBF {result.current} is up to date.")
-            box.setInformativeText(f"The latest release is {result.latest}.")
-            self._update_download_button = None
-        else:
-            box.setIcon(QMessageBox.Icon.Warning)
-            box.setText("DBF could not check for updates.")
-            box.setInformativeText(
-                "The release list could not be reached (no internet connection, or a "
-                f"proxy or firewall). Details: {result.error}"
-            )
-            self._update_download_button = None
-        box.addButton(QMessageBox.StandardButton.Close)
-        # Parented to the box and kept: PySide does not take ownership in setCheckBox,
-        # so a temporary checkbox would be deleted under the dialog.
-        checkbox = QCheckBox("Don't check for updates when DBF starts", box)
-        checkbox.setChecked(not load_preference(CHECK_UPDATES_AT_STARTUP, True))
-        box.setCheckBox(checkbox)
-        self.update_startup_checkbox = checkbox
-        box.buttonClicked.connect(self._on_update_box_button)
-        box.finished.connect(self._on_update_box_finished)
-        self._update_box = box
-        box.show()
-
-    def _on_update_box_button(self, button) -> None:
-        if button is not None and button is getattr(self, "_update_download_button", None):
-            QDesktopServices.openUrl(QUrl(RELEASES_URL))
-
-    def _on_update_box_finished(self, _result: int) -> None:
-        if self._update_box is None:
-            return
-        save_preference(CHECK_UPDATES_AT_STARTUP, not self.update_startup_checkbox.isChecked())
-        self._update_box = None
+    def _operation_running(self) -> bool:
+        return self._thread is not None or self._device_thread is not None
 
     def _toggle_theme(self) -> None:
         theme = "light" if self._theme == "dark" else "dark"

@@ -8,6 +8,13 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.99 - 2026-12-13
+
+### Changed
+
+- The update check and its window are now their own module, `gui/update_prompt.py`.
+  Nothing changes for the operator. Part of splitting the main window (audit G8).
+
 ## 0.4.98 - 2026-12-13
 
 ### Changed
