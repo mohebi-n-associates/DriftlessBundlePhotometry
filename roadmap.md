@@ -9,7 +9,7 @@ only when its exit criteria are supported by automated tests and, where required
 physical measurements. Simulator results never count as physical hardware
 validation.
 
-**Current baseline:** 0.4.98
+**Current baseline:** 0.4.99
 
 **Last updated:** 2026-12-13
 
