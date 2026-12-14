@@ -645,9 +645,11 @@ def test_older_spool_with_calibration_missing_from_the_manifest_still_loads(
 
 
 def test_loading_a_spool_holds_a_bounded_amount_of_memory_per_frame(tmp_path: Path) -> None:
-    # Audit S7: finalization memory grows with recording length. Loading holds about
-    # 240 B per frame for one ROI (measured 0.4.98); a regression past this budget would
-    # make day-long recordings run out of memory while saving.
+    # Audit S7: finalization memory grows with recording length. Loading peaked at about
+    # 240 B per frame for one ROI (0.4.98), with every column widened to 64 bits and each
+    # wavelength's trace copied; with narrow columns and traces as views it is about 120
+    # (0.4.102). A regression past this budget would make day-long recordings run out of
+    # memory while saving.
     import tracemalloc
 
     from driftless_photometry.config import CUSTOM_PROFILE
@@ -685,4 +687,25 @@ def test_loading_a_spool_holds_a_bounded_amount_of_memory_per_frame(tmp_path: Pa
         return peak
 
     per_frame = (load_peak(6_000) - load_peak(1_000)) / 5_000
-    assert per_frame < 300, f"loading holds {per_frame:.0f} B per frame"
+    assert per_frame < 160, f"loading holds {per_frame:.0f} B per frame"
+
+
+def test_a_loaded_spool_keeps_narrow_columns_and_shares_them_with_its_traces(
+    tmp_path: Path,
+) -> None:
+    config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+    spool = SessionSpool(config, chunk_size=4)
+    _submit_frames(spool, 9)
+    spool.close()
+
+    data = load_session_spool(spool.path).data
+
+    assert np.asarray(data.frame_wavelengths_nm).dtype == np.uint16
+    assert np.asarray(data.frame_camera_indices).dtype == np.uint8
+    assert np.asarray(data.frame_commanded_voltages_v).dtype == np.float32
+    assert data.frame_wavelength_sources.codes.dtype == np.uint8
+    assert data.frame_wavelength_sources == ["controller"] * 9
+    assert np.asarray(data.frame_values).shape == (9, 2)
+    first = data.traces[CUSTOM_PROFILE.wavelengths[0]]
+    assert first.sequences.tolist() == [0, 3, 6]
+    assert first.roi_values(1).tolist() == [200.0, 203.0, 206.0]

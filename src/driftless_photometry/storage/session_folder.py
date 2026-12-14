@@ -246,7 +246,9 @@ def session_log_text(config: SessionConfig, data: AcquisitionData) -> str:
         owners = ", ".join(ttl.fiber_ids) if ttl.fiber_ids else "all ROIs"
         lines.append(f"  TTL input {ttl.line}: {ttl.label} ({ttl.edges.value} edges; {owners})")
 
-    counts = Counter(data.frame_wavelengths_nm)
+    # Counted on the column: iterating it would box every frame's wavelength.
+    values, frequencies = np.unique(np.asarray(data.frame_wavelengths_nm), return_counts=True)
+    counts = dict(zip(values.tolist(), frequencies.tolist(), strict=True))
     span = (
         f"{data.frame_timestamps_s[0]:.3f}-{data.frame_timestamps_s[-1]:.3f} s"
         if data.frame_timestamps_s

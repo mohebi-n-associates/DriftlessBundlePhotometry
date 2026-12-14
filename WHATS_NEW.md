@@ -8,6 +8,26 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.102 - 2026-12-14
+
+### Changed
+
+- Saving a recording needs less memory (audit S7). Recording data are now held as one
+  array per field in narrow types instead of 64-bit copies, and each wavelength's trace
+  is a view of them rather than a copy. Saving builds the 64-bit arrays that NWB files
+  store once for all ROI files instead of once per file. Checking each written file now
+  reads it back a block at a time instead of a whole column at a time. Measured with
+  nine ROIs: loading a spool peaks at about 146 B per frame instead of 413, and saving
+  adds about 105 B per frame instead of 215. The process's peak memory still grows by
+  about 1.2 kB per frame (1.7 kB before), so day-long recordings still need the
+  streaming finalizer on the roadmap. The files are identical in content: the same
+  values, types and counts. New tests bound loading and saving memory per frame, the
+  saving test as a slope across two recording lengths.
+- `AcquisitionData` (used by scripts that write NWB files) holds its per-frame fields as
+  `Column`s, its wavelength sources as codes read as names, and the trace values of every
+  frame in `frame_values`; `traces` presents them per wavelength. `append_frame` refuses
+  a trace sample that does not describe its frame's exposure.
+
 ## 0.4.101 - 2026-12-14
 
 ### Changed
