@@ -8,6 +8,14 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.96 - 2026-12-13
+
+### Changed
+
+- `tests/test_review_fixes.py`, a grab-bag of regressions from an earlier review, is
+  split up: each test now lives with its module's tests (GUI, recovery, RWD devices,
+  trace display, display mailbox). No test changed (audit T-L5).
+
 ## 0.4.95 - 2026-12-13
 
 ### Changed
