@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.98 - 2026-12-13
+
+### Changed
+
+- Saving long recordings with many TTL edges, marks or dropped-frame events is faster:
+  those tables are now written column by column instead of row by row. On a 20 000-frame
+  test with 20 000 TTL edges and nine ROIs, saving took 45 s instead of 110 s. The files
+  are identical in content and layout. A new test bounds the memory that loading a
+  spool holds per frame (part of audit S7).
+
 ## 0.4.97 - 2026-12-13
 
 ### Changed
