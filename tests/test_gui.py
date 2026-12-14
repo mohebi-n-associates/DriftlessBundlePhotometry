@@ -893,19 +893,20 @@ def test_gui_camera_controls_follow_the_system_and_round_trip(qtbot, tmp_path: P
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
     custom = window._session_template.camera
-    assert window.fps_spin.value() == round(custom.requested_fps)
-    assert window.exposure_spin.value() == pytest.approx(custom.exposure_us / 1000)
+    camera_panel = window.camera_settings_group
+    assert camera_panel.fps_spin.value() == round(custom.requested_fps)
+    assert camera_panel.exposure_spin.value() == pytest.approx(custom.exposure_us / 1000)
 
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    assert (window.fps_spin.minimum(), window.fps_spin.maximum()) == (10, 120)
-    assert window.fps_spin.value() == 20
-    assert window.exposure_spin.maximum() == pytest.approx(47.37)
-    assert window.exposure_spin.minimum() == pytest.approx(0.5)
-    window.fps_spin.setValue(50)
-    assert window.exposure_spin.maximum() == pytest.approx(17.37)
-    window.exposure_max_button.click()
-    window.gain_spin.setValue(12.5)
-    assert "17.37 ms" in window.camera_settings_hint.text()
+    assert (camera_panel.fps_spin.minimum(), camera_panel.fps_spin.maximum()) == (10, 120)
+    assert camera_panel.fps_spin.value() == 20
+    assert camera_panel.exposure_spin.maximum() == pytest.approx(47.37)
+    assert camera_panel.exposure_spin.minimum() == pytest.approx(0.5)
+    camera_panel.fps_spin.setValue(50)
+    assert camera_panel.exposure_spin.maximum() == pytest.approx(17.37)
+    camera_panel.exposure_max_button.click()
+    camera_panel.gain_spin.setValue(12.5)
+    assert "17.37 ms" in camera_panel.hint.text()
 
     config = window._build_config()
     assert config.camera.requested_fps == 50.0
@@ -913,9 +914,9 @@ def test_gui_camera_controls_follow_the_system_and_round_trip(qtbot, tmp_path: P
     assert config.camera.gain == 12.5
 
     window.source_combo.setCurrentIndex(window.source_combo.findData("custom"))
-    assert window.fps_spin.value() == round(custom.requested_fps)
+    assert camera_panel.fps_spin.value() == round(custom.requested_fps)
     window._apply_configuration(config)
-    assert (window.fps_spin.value(), window.gain_spin.value()) == (50, 12.5)
+    assert (camera_panel.fps_spin.value(), camera_panel.gain_spin.value()) == (50, 12.5)
     assert window._build_config().camera == config.camera
 
 
@@ -933,16 +934,17 @@ def test_gui_live_view_applies_gain_live_and_restarts_for_timing(qtbot, tmp_path
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
     window.start_live_view()
     qtbot.waitUntil(lambda: bool(window._last_camera_images), timeout=WAIT_MS)
-    assert window.camera_settings_group.isEnabled()
+    camera_panel = window.camera_settings_group
+    assert camera_panel.isEnabled()
 
-    window.gain_spin.setValue(20.0)
+    camera_panel.gain_spin.setValue(20.0)
     qtbot.waitUntil(
         lambda: benches[-1].cameras is not None and benches[-1].cameras.gain_db == 20.0,
         timeout=WAIT_MS,
     )
     assert len(benches) == 1
 
-    window.fps_spin.setValue(25)
+    camera_panel.fps_spin.setValue(25)
     qtbot.waitUntil(lambda: len(benches) == 2 and window._thread is not None, timeout=WAIT_MS)
     benches[0].assert_all_off()
     qtbot.waitUntil(lambda: bool(benches[1].board.runs), timeout=WAIT_MS)
@@ -1425,10 +1427,11 @@ def test_gui_scrolls_settings_and_traces_separately(qtbot, tmp_path: Path) -> No
     assert window.trace_scroll.viewport().height() < window.trace_workspace.height()
     assert window.height() <= 900
 
-    window.gain_slider.setValue(125)
-    assert window.gain_spin.value() == 12.5
-    window.gain_spin.setValue(3.0)
-    assert window.gain_slider.value() == 30
+    camera_panel = window.camera_settings_group
+    camera_panel.gain_slider.setValue(125)
+    assert camera_panel.gain_spin.value() == 12.5
+    camera_panel.gain_spin.setValue(3.0)
+    assert camera_panel.gain_slider.value() == 30
 
 
 def test_gui_preview_runs_until_stopped_and_takes_led_power_changes(qtbot, tmp_path: Path) -> None:
@@ -1549,13 +1552,14 @@ def test_gui_sets_a_separate_gain_for_rwd_camera_2(qtbot, tmp_path: Path) -> Non
     assert window._build_config().camera.camera2_gain is None
 
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    window.gain_slider.setValue(118)
-    window.gain2_slider.setValue(20)
+    camera_panel = window.camera_settings_group
+    camera_panel.gain_slider.setValue(118)
+    camera_panel.gain2_slider.setValue(20)
     camera = window._build_config().camera
     assert (camera.gain, camera.camera2_gain) == (11.8, 2.0)
 
     window._load_camera_controls(camera.model_copy(update={"camera2_gain": 4.5}))
-    assert window.gain2_spin.value() == 4.5 and window.gain2_slider.value() == 45
+    assert camera_panel.gain2_spin.value() == 4.5 and camera_panel.gain2_slider.value() == 45
 
 
 def test_gui_sets_its_own_windows_taskbar_identity(monkeypatch) -> None:
@@ -2108,25 +2112,26 @@ def test_gui_crosstalk_test_reads_live_view_and_is_logged(qtbot, tmp_path: Path)
 def test_gui_previews_the_rwd_led_and_camera_timing(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
-    assert window.timing_diagram.isHidden()  # Custom system: no RWD timing
+    camera_panel = window.camera_settings_group
+    assert camera_panel.timing_diagram.isHidden()  # Custom system: no RWD timing
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    assert not window.timing_diagram.isHidden()
-    window.fps_spin.setValue(120)
-    window.exposure_max_button.click()
-    rows = dict(window.timing_diagram.rows())
+    assert not camera_panel.timing_diagram.isHidden()
+    camera_panel.fps_spin.setValue(120)
+    camera_panel.exposure_max_button.click()
+    rows = dict(camera_panel.timing_diagram.rows())
     assert list(rows) == ["410 nm", "470 nm", "560 nm", "Camera 1", "Camera 2"]
     assert [w for _start, _stop, w in rows["Camera 1"]] == [410, 470, 410, 470]
     assert [w for _start, _stop, w in rows["Camera 2"]] == [560, 560]
     start, stop, _w = rows["470 nm"][0]
     assert start == pytest.approx(1 / 120, abs=1e-5)
-    assert stop - start == pytest.approx(window.exposure_spin.value() / 1000)
-    assert "sampled at 40.00 Hz" in window.timing_summary.text()
+    assert stop - start == pytest.approx(camera_panel.exposure_spin.value() / 1000)
+    assert "sampled at 40.00 Hz" in camera_panel.timing_summary.text()
 
     checks = window._channel_controls["rwd"][0]
     for wavelength, check in checks.items():
         check.setChecked(int(wavelength) == 470)
-    assert list(dict(window.timing_diagram.rows())) == ["470 nm", "Camera 1"]
-    assert "470 nm is lit continuously" in window.timing_summary.text()
+    assert list(dict(camera_panel.timing_diagram.rows())) == ["470 nm", "Camera 1"]
+    assert "470 nm is lit continuously" in camera_panel.timing_summary.text()
 
 
 def test_gui_switches_between_dark_and_light_themes_and_remembers(qtbot, tmp_path: Path) -> None:
@@ -2345,54 +2350,56 @@ def test_gui_caps_the_frame_rate_for_two_leds_and_restores_it(qtbot, tmp_path: P
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    window.fps_spin.setValue(120)
-    window.exposure_max_button.click()
-    exposure_at_120 = window.exposure_spin.value()
+    camera_panel = window.camera_settings_group
+    camera_panel.fps_spin.setValue(120)
+    camera_panel.exposure_max_button.click()
+    exposure_at_120 = camera_panel.exposure_spin.value()
     checks = window._channel_controls["rwd"][0]
 
     checks[Wavelength.RED_560].setChecked(False)  # 410 + 470 nm alone
-    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (80, 80)
-    assert "held at 80 Hz" in window.camera_settings_hint.text()
+    assert (camera_panel.fps_spin.value(), camera_panel.fps_spin.maximum()) == (80, 80)
+    assert "held at 80 Hz" in camera_panel.hint.text()
     assert window._build_config().camera.requested_fps == 80.0
 
     checks[Wavelength.RED_560].setChecked(True)
-    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
-    assert window.exposure_spin.value() == pytest.approx(exposure_at_120)
-    assert "held at" not in window.camera_settings_hint.text()
+    assert (camera_panel.fps_spin.value(), camera_panel.fps_spin.maximum()) == (120, 120)
+    assert camera_panel.exposure_spin.value() == pytest.approx(exposure_at_120)
+    assert "held at" not in camera_panel.hint.text()
 
     # A rate chosen while capped is kept when the cap lifts.
     checks[Wavelength.RED_560].setChecked(False)
-    window.fps_spin.setValue(40)
+    camera_panel.fps_spin.setValue(40)
     checks[Wavelength.RED_560].setChecked(True)
-    assert window.fps_spin.value() == 40
+    assert camera_panel.fps_spin.value() == 40
 
     # 470 + 560 nm is held too; one LED keeps the full range.
-    window.fps_spin.setValue(120)
+    camera_panel.fps_spin.setValue(120)
     checks[Wavelength.CONTROL_410].setChecked(False)
-    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (80, 80)
+    assert (camera_panel.fps_spin.value(), camera_panel.fps_spin.maximum()) == (80, 80)
     checks[Wavelength.RED_560].setChecked(False)
-    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
+    assert (camera_panel.fps_spin.value(), camera_panel.fps_spin.maximum()) == (120, 120)
 
 
 def test_gui_caps_a_loaded_two_led_configuration(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=1)
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    window.fps_spin.setValue(120)
-    window.exposure_max_button.click()
+    camera_panel = window.camera_settings_group
+    camera_panel.fps_spin.setValue(120)
+    camera_panel.exposure_max_button.click()
     full = window._build_config()
     checks = window._channel_controls["rwd"][0]
 
     checks[Wavelength.RED_560].setChecked(False)
-    window.fps_spin.setMaximum(120)  # simulate an older settings file saved at 120 Hz
-    window.fps_spin.setValue(120)
+    camera_panel.fps_spin.setMaximum(120)  # simulate an older settings file saved at 120 Hz
+    camera_panel.fps_spin.setValue(120)
     two_led = window._build_config()
     assert two_led.camera.requested_fps == 120.0
 
     window._apply_configuration(two_led)
-    assert window.fps_spin.value() == 80
+    assert camera_panel.fps_spin.value() == 80
     window._apply_configuration(full)
-    assert (window.fps_spin.value(), window.fps_spin.maximum()) == (120, 120)
+    assert (camera_panel.fps_spin.value(), camera_panel.fps_spin.maximum()) == (120, 120)
 
 
 def test_a_blank_animal_id_is_recorded_as_na(qtbot, tmp_path: Path) -> None:
@@ -2421,7 +2428,8 @@ def test_the_wheel_never_changes_a_slider_spin_box_or_dropdown(qtbot, tmp_path: 
     qtbot.waitExposed(window)
     slider = window.channel_voltages[Wavelength.GREEN_470]
     entry = window.channel_intensity_entries[Wavelength.GREEN_470]
-    controls = (slider, entry, window.fps_spin, window.source_combo, window.duration_spin)
+    camera_panel = window.camera_settings_group
+    controls = (slider, entry, camera_panel.fps_spin, window.source_combo, window.duration_spin)
     before = [c.currentIndex() if hasattr(c, "currentIndex") else c.value() for c in controls]
 
     for control in controls:

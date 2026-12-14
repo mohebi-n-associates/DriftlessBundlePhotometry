@@ -8,6 +8,16 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.100 - 2026-12-14
+
+### Changed
+
+- The camera settings (frame rate, exposure, per-camera gain and the RWD timing preview)
+  are now their own panel, `gui/camera_panel.py`, with its own tests. The frame-rate cap
+  for two RWD LEDs and the restore when that selection is left now live in the panel.
+  The shared slider-and-typed-value link moved to `gui/slider_entry.py`. Nothing changes
+  for the operator. Part of splitting the main window (audit G8).
+
 ## 0.4.99 - 2026-12-13
 
 ### Changed
