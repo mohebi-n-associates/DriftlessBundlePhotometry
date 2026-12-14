@@ -1,17 +1,21 @@
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import h5py
 import numpy as np
 import pytest
 from pynwb import NWBHDF5IO
+from rwd_bench import W410, W470, Bench, rwd_config
 
-from driftless_photometry.config import CUSTOM_PROFILE, demo_config
+from driftless_photometry.acquisition import AcquisitionEngine
+from driftless_photometry.config import CUSTOM_PROFILE, RecordingControlConfig, demo_config
 from driftless_photometry.domain import ExposureRecord, FramePacket, TraceSample, TTLEdge
 from driftless_photometry.storage import (
     SessionSpool,
     discover_session_spools,
     inspect_session_spool,
+    load_session_spool,
     recover_session_spool,
 )
 
@@ -331,3 +335,41 @@ def test_salvage_recovery_writes_the_readable_chunks_and_keeps_the_spool(tmp_pat
         assert len(nwb.intervals["invalid_times"]) == 1  # the gap the chunk leaves
         events = nwb.events["system_events"].to_dataframe()
         assert "spool_chunk_skipped" in set(events["event"])
+
+
+def test_delayed_start_time_survives_failure_and_spool_recovery(tmp_path: Path):
+    before = datetime.now(UTC)
+    config = rwd_config(tmp_path, (W410, W470), fiber_count=1).model_copy(
+        update={
+            "session_start_time": before - timedelta(hours=1),
+            "recording": RecordingControlConfig(start="delayed", start_delay_s=5),
+        }
+    )
+    bench = Bench(config)
+    engine = AcquisitionEngine()
+
+    def fail(_progress):
+        raise RuntimeError("injected consumer failure")
+
+    with pytest.raises(RuntimeError, match="injected"):
+        engine.run(config, bench.rig, duration_s=1, on_progress=fail)
+    loaded = load_session_spool(engine.recovery_path)
+    assert loaded.config.session_start_time >= before + timedelta(seconds=4.9)
+    assert loaded.data.frame_timestamps_s[0] == 0
+    assert any(e.event == "session_utc_origin" for e in loaded.data.system_events)
+    bench.assert_all_off()
+
+
+def test_recovery_scan_reports_corrupt_spools_without_hiding_valid_ones(tmp_path: Path):
+    from driftless_photometry.gui.recovery import inspect_recovery_folder
+    from driftless_photometry.storage import SessionSpool
+
+    config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+    spool = SessionSpool(config)
+    _submit_frames(spool, 3)
+    spool.abort()
+    (tmp_path / "bad.photometry-spool").mkdir()
+    results = inspect_recovery_folder(tmp_path)
+    assert len(results) == 2
+    assert sum(inspection is not None for _path, inspection, _error in results) == 1
+    assert sum(bool(error) for _path, _inspection, error in results) == 1

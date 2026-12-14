@@ -1,11 +1,11 @@
 from pathlib import Path
 
 import pytest
-from rwd_bench import W410, W470, rwd_config
+from rwd_bench import W410, W470, Bench, rwd_config
 
 from driftless_photometry.hardware.alvium import AlviumCameraInfo
 from driftless_photometry.hardware.rwd_board_simulator import SimulatedRWDBoard
-from driftless_photometry.hardware.rwd_devices import check_rwd_devices
+from driftless_photometry.hardware.rwd_devices import check_rwd_devices, drive_rwd_output_test
 from driftless_photometry.hardware.rwd_rig_simulator import VirtualClock
 from driftless_photometry.hardware.rwd_transport import RWDControllerTransport
 
@@ -175,3 +175,20 @@ def test_power_measurement_lights_each_led_alone_and_switches_off(tmp_path: Path
     assert [run.excitation_mode for run in board.runs] == [0, 0]  # continuous, one LED
     assert not board.state.sequencer_enabled and not board.state.light_on
     assert not any(board.state.led_enabled.values())
+
+
+def test_output_test_cancellation_closes_board(tmp_path: Path):
+    config = rwd_config(tmp_path)
+    bench = Bench(config)
+    with pytest.raises(InterruptedError, match="stopped"):
+        drive_rwd_output_test(
+            config,
+            1,
+            cancelled=lambda: True,
+            transport_factory=lambda port: RWDControllerTransport(
+                port, serial_factory=lambda _: bench.board, clock=bench.clock
+            ),
+            port_finder=lambda: ("COM9",),
+            clock=bench.clock,
+        )
+    bench.assert_all_off()

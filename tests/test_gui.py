@@ -1,3 +1,4 @@
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -5,9 +6,10 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QAbstractSpinBox, QMessageBox
-from rwd_bench import Bench
+from rwd_bench import Bench, rwd_config
 
 from driftless_photometry import __version__
+from driftless_photometry.acquisition import AcquisitionProgress
 from driftless_photometry.config import (
     CUSTOM_PROFILE,
     RWD_PROFILE,
@@ -22,7 +24,9 @@ from driftless_photometry.diagnostics import (
     FinalizationProgress,
     FinalizationStage,
 )
+from driftless_photometry.domain import TraceSample
 from driftless_photometry.gui.background_io import flush_background_writes
+from driftless_photometry.gui.display_mailbox import DisplayMailbox
 from driftless_photometry.gui.main_window import MainWindow
 from driftless_photometry.hardware.rwd_controller_protocol import RWDLed
 from driftless_photometry.settings import load_default_settings, save_default_settings
@@ -2974,3 +2978,115 @@ def test_gui_snr_resets_for_each_operation(
 
     assert (window._snr_enabled, window._snr_note, window._snr_values) == (enabled, note, {})
     window._operation_kind = None
+
+
+def test_adding_and_removing_fibers_preserves_both_cameras(qtbot, tmp_path: Path):
+    window = MainWindow(output_directory=tmp_path, default_fibers=2)
+    qtbot.addWidget(window)
+    window._apply_configuration(rwd_config(tmp_path, fiber_count=2, camera2_shift_px=50))
+    window._roi_items[0].setPos((101, 115))
+    window._roi_items_cam2[0].setPos((201, 215))
+    window._roi_metadata_editors[0].animal_id_edit.setText("subject-a")
+    before = window._roi_configs_from_controls()[0]
+    window.fiber_count_spin.setValue(3)
+    assert window._roi_configs_from_controls()[0] == before
+    window.fiber_count_spin.setValue(1)
+    assert window._roi_configs_from_controls()[0] == before
+
+
+def test_stop_is_visible_everywhere_and_recording_locks_circles(qtbot, tmp_path: Path):
+    window = MainWindow(output_directory=tmp_path)
+    qtbot.addWidget(window)
+    window.show()
+    window._operation_kind = "recording"
+    window._set_busy_controls(True)
+    for tab in range(window.tabs.count()):
+        window.tabs.setCurrentIndex(tab)
+        assert window.global_stop_button.isVisible()
+        assert window.global_stop_button.isEnabled()
+    assert not any(item.isEnabled() for item in window._roi_items)
+    window._operation_kind = "live"
+    window._set_busy_controls(True)
+    assert all(item.isEnabled() for item in window._roi_items)
+
+
+def test_demo_ignores_hardware_defaults_and_refuses_hardware_import(
+    qtbot, tmp_path: Path, monkeypatch
+):
+    def hardware_defaults():
+        raise AssertionError("demo must not load the hardware defaults")
+
+    monkeypatch.setattr(
+        "driftless_photometry.gui.main_window.load_default_settings_with_warnings",
+        hardware_defaults,
+    )
+    window = MainWindow(
+        output_directory=tmp_path, demo_only=True, default_system="rwd", auto_check_devices=True
+    )
+    qtbot.addWidget(window)
+    assert window.source_combo.currentData() == "custom"
+    assert not window.source_combo.model().item(1).isEnabled()
+    assert not window._auto_check_devices
+    with pytest.raises(ValueError, match="Demo mode"):
+        window._apply_configuration(rwd_config(tmp_path))
+
+
+def test_recovery_dialog_defers_close_without_blocking_gui(qtbot, tmp_path: Path, monkeypatch):
+    from driftless_photometry.gui.recovery import RecoveryDialog
+
+    entered, release = threading.Event(), threading.Event()
+
+    def scan(_root):
+        entered.set()
+        release.wait(5)
+        return []
+
+    monkeypatch.setattr("driftless_photometry.gui.recovery.inspect_recovery_folder", scan)
+    dialog = RecoveryDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog.show()
+    qtbot.waitUntil(entered.is_set)
+    dialog.reject()
+    assert dialog.isVisible()
+    assert dialog._close_pending
+    release.set()
+    qtbot.waitUntil(lambda: dialog._thread is None)
+    assert not dialog.isVisible()
+
+
+def test_invalid_spans_reach_the_display_and_are_shaded_on_every_row(qtbot, tmp_path: Path):
+    from driftless_photometry.domain import InvalidTimeInterval
+    from driftless_photometry.live_trace import LiveTracePoint
+
+    config = demo_config(tmp_path, fiber_count=2, width_px=32, height_px=24)
+    mailbox = DisplayMailbox(config)
+    wavelength = config.enabled_channels[0].wavelength_nm
+    span = InvalidTimeInterval(2.0, 4.0, "RWD sequencer restart", "rwd_sequencer_restart")
+    sample = TraceSample(
+        1.0, 1, 1, 1000, wavelength, np.ones(2, dtype=np.float32), np.zeros(2, np.float32)
+    )
+    image = np.zeros((24, 32), dtype=np.uint16)
+    mailbox.publish(AcquisitionProgress(1, sample, image, invalid_times=(span,)))
+    assert mailbox.take().invalid_times == (span,)
+    assert mailbox.take().invalid_times == ()
+
+    window = MainWindow(output_directory=tmp_path, default_fibers=2)
+    qtbot.addWidget(window)
+    window._prepare_trace_curves(config)
+    window._show_invalid_times((span,))
+    assert window._invalid_spans == [(2.0, 4.0, "RWD sequencer restart")]
+    for plot in window.trace_plots.values():
+        regions = [i for i in plot.items if i.__class__.__name__ == "ShadedSpansItem"]
+        assert [r.spans for r in regions] == [[(2.0, 4.0, "RWD sequencer restart")]]
+        assert regions[0].reasons_at(3.0) == ["RWD sequencer restart"]
+        assert regions[0].reasons_at(5.0) == []
+
+    fiber = config.enabled_rois[0].fiber_id
+    times = [t / 40 for t in range(80)] + [4 + t / 40 for t in range(80)]
+    window._append_live_trace_points([LiveTracePoint(t, fiber, wavelength, 100.0) for t in times])
+    window._refresh_trace_wavelength(wavelength)
+    _x, y = window._curves[(wavelength, 0)].getData()
+    assert np.isnan(y).sum() == 1  # no line drawn across the restart
+
+    window._prepare_trace_curves(config)  # a new run starts clean
+    assert window._invalid_spans == [] and window._invalid_items == {}
