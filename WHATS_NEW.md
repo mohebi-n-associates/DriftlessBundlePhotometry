@@ -8,6 +8,15 @@ version, move its completed entries into a dated version section.
 
 _No unreleased changes._
 
+## 0.4.101 - 2026-12-14
+
+### Changed
+
+- The fiber array settings (number of ROIs, the circle lock, and each ROI's tab with
+  its label, animal, brain region, sensor and circle diameters) are now their own panel,
+  `gui/fiber_panel.py`, with its own tests. Nothing changes for the operator. Part of
+  splitting the main window (audit G8).
+
 ## 0.4.100 - 2026-12-14
 
 ### Changed

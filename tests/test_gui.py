@@ -222,9 +222,9 @@ def test_gui_roi_count_rebuilds_calibration_circles(qtbot, tmp_path: Path) -> No
     window = MainWindow(output_directory=tmp_path, default_fibers=3)
     qtbot.addWidget(window)
     assert len(window._roi_items) == 3
-    window.fiber_count_spin.setValue(9)
+    window.fibers_group.fiber_count_spin.setValue(9)
     assert len(window._roi_items) == 9
-    assert "Fiber 9" in window.roi_summary.text()
+    assert "Fiber 9" in window.fibers_group.summary.text()
 
 
 def test_gui_uses_driftless_workflow_structure_and_state_styling(qtbot, tmp_path: Path) -> None:
@@ -415,7 +415,7 @@ def test_gui_places_camera2_circles_separately(qtbot, tmp_path: Path) -> None:
     assert (after.center_x_px, after.center_y_px) == (before.center_x_px, before.center_y_px)
     assert after.camera2_center_x_px == pytest.approx(before.center_x_px + 40)
     assert after.camera2_center_y_px == pytest.approx(before.center_y_px)
-    assert "camera 2: x" in window.roi_summary.text()
+    assert "camera 2: x" in window.fibers_group.summary.text()
 
     window.source_combo.setCurrentIndex(window.source_combo.findData("custom"))
     assert window._roi_items_cam2 == []
@@ -518,7 +518,7 @@ def test_gui_fibers_can_share_an_animal_picked_from_an_extendable_dropdown(
     qtbot.addWidget(window)
     window._demo_only = False  # demo mode never writes the default settings
     save_default_settings(window._build_config())
-    first, second = window._roi_metadata_editors
+    first, second = window.fibers_group.editors
 
     first.animal_id_edit.setText("mouse-7")
     first.animal_id_edit.commit()  # what Enter does
@@ -644,10 +644,10 @@ def test_gui_loads_complete_default_settings_at_startup(qtbot, tmp_path: Path) -
     assert window.load_settings_button.text() == "Load JSON…"
     assert window.load_nwb_settings_button.text() == "Load NWB…"
     assert window.default_settings_button.text() == "Set as default"
-    assert window.fiber_count_spin.value() == 2
-    assert window._roi_metadata_editors[0].animal_id_edit.text() == "mouse-A"
-    assert window._roi_metadata_editors[1].brain_region_edit.text() == "DMS"
-    assert not window._roi_metadata_editors[1].enabled_check.isChecked()
+    assert window.fibers_group.fiber_count_spin.value() == 2
+    assert window.fibers_group.editors[0].animal_id_edit.text() == "mouse-A"
+    assert window.fibers_group.editors[1].brain_region_edit.text() == "DMS"
+    assert not window.fibers_group.editors[1].enabled_check.isChecked()
     assert window.trace_mode_combo.currentData() == "dff"
     assert window._trace_horizon_s == 600.0
     assert not window.trace_wavelength_checks[Wavelength.GREEN_470].isChecked()
@@ -655,7 +655,7 @@ def test_gui_loads_complete_default_settings_at_startup(qtbot, tmp_path: Path) -
     assert restored.model_dump(exclude=unchanged) == expected.model_dump(exclude=unchanged)
     # The values the ROIs use become dropdown choices.
     assert restored.roi_choices.animal_ids == ("mouse-A", "mouse-B")
-    assert window._roi_metadata_editors[0].animal_id_edit.choices() == ("mouse-A", "mouse-B")
+    assert window.fibers_group.editors[0].animal_id_edit.choices() == ("mouse-A", "mouse-B")
 
 
 def test_gui_overview_tracks_channel_and_fiber_configuration(qtbot, tmp_path: Path) -> None:
@@ -665,7 +665,7 @@ def test_gui_overview_tracks_channel_and_fiber_configuration(qtbot, tmp_path: Pa
     assert window.channels_summary.value_label.text() == "3"
     assert window.fibers_summary.value_label.text() == "3/3"
     next(iter(window.channel_checks.values())).setChecked(False)
-    window.fiber_count_spin.setValue(5)
+    window.fibers_group.fiber_count_spin.setValue(5)
 
     assert window.channels_summary.value_label.text() == "2"
     assert window.fibers_summary.value_label.text() == "5/5"
@@ -677,15 +677,15 @@ def test_gui_enables_and_disables_each_roi_independently(qtbot, tmp_path: Path) 
     window = MainWindow(output_directory=tmp_path, default_fibers=3)
     qtbot.addWidget(window)
 
-    second = window._roi_metadata_editors[1]
+    second = window.fibers_group.editors[1]
     second.enabled_check.setChecked(False)
     config = window._build_config()
 
     assert [roi.enabled for roi in config.rois] == [True, False, True]
     assert config.enabled_rois == (config.rois[0], config.rois[2])
-    assert window.roi_metadata_tabs.tabText(1) == "ROI 2 (off)"
+    assert window.fibers_group.tabs.tabText(1) == "ROI 2 (off)"
     assert window._roi_items[1].opacity() == 0.25
-    assert "Fiber 2 (disabled)" in window.roi_summary.text()
+    assert "Fiber 2 (disabled)" in window.fibers_group.summary.text()
     assert window.fibers_summary.value_label.text() == "2/3"
     assert window.format_summary.value_label.text() == "2"
     assert len(window.trace_plots) == 2
@@ -702,9 +702,9 @@ def test_gui_uses_voltage_sliders_and_per_roi_subject_metadata(qtbot, tmp_path: 
     slider.setValue(175)
     assert next(iter(window.channel_intensity_entries.values())).text() == "1.75 V"
 
-    assert window.roi_metadata_tabs.count() == 2
-    first = window._roi_metadata_editors[0]
-    second = window._roi_metadata_editors[1]
+    assert window.fibers_group.tabs.count() == 2
+    first = window.fibers_group.editors[0]
+    second = window.fibers_group.editors[1]
     first.animal_id_edit.setText("mouse-A")
     first.brain_region_edit.setText("NAc shell")
     first.sensor_type_edit.setText("dLight1.3b")
@@ -1012,7 +1012,7 @@ def test_gui_roi_diameters_can_be_typed_per_camera(qtbot, tmp_path: Path) -> Non
     window = MainWindow(output_directory=tmp_path, default_fibers=2)
     qtbot.addWidget(window)
     window.source_combo.setCurrentIndex(window.source_combo.findData("rwd"))
-    editor = window._roi_metadata_editors[0]
+    editor = window.fibers_group.editors[0]
     before = window._build_config().rois[0]
     assert editor.diameter_spins[1].value() == pytest.approx(2 * before.radius_px)
     assert (editor.diameter_spins[1].minimum(), editor.diameter_spins[1].maximum()) == (40, 544)
@@ -1747,7 +1747,7 @@ def test_gui_names_each_roi_beside_its_circle(qtbot, tmp_path: Path) -> None:
     names = [label.toPlainText() for _plot, label in window._roi_labels]
     assert names[:3] == ["ROI 1 - Fiber 1", "ROI 2 - Fiber 2", "ROI 3 - Fiber 3"]
 
-    window._roi_metadata_editors[1].label_edit.setText("NAc left")
+    window.fibers_group.editors[1].label_edit.setText("NAc left")
     assert window._roi_labels[1][1].toPlainText() == "ROI 2 - NAc left"
 
     circle = window._roi_items[0]
@@ -1757,7 +1757,7 @@ def test_gui_names_each_roi_beside_its_circle(qtbot, tmp_path: Path) -> None:
     assert label.pos().x() == pytest.approx(x)
     assert label.pos().y() == pytest.approx(y - radius - 2)
 
-    window._roi_metadata_editors[2].enabled_check.setChecked(False)
+    window.fibers_group.editors[2].enabled_check.setChecked(False)
     assert window._roi_labels[2][1].opacity() == pytest.approx(0.25)
 
     shown = [w for w in window.wavelength_image_plots if w in window._active_profile.wavelengths]
@@ -1798,35 +1798,35 @@ def test_gui_locks_roi_circles_and_applies_one_diameter_to_all(qtbot, tmp_path: 
     first = window._roi_items[0]
     x, y, _r = window._circle_geometry(window._roi_items[2])
     first.setSize([60.0, 60.0])
-    window._roi_metadata_editors[0].apply_diameter_button.click()
+    window.fibers_group.editors[0].apply_diameter_button.click()
     for circle in window._roi_items:
         assert window._circle_geometry(circle)[2] == pytest.approx(30.0)
     assert window._circle_geometry(window._roi_items[2])[:2] == pytest.approx((x, y))
-    assert window._roi_metadata_editors[2].diameter_spins[1].value() == pytest.approx(60.0)
+    assert window.fibers_group.editors[2].diameter_spins[1].value() == pytest.approx(60.0)
 
-    window.roi_lock_check.setChecked(True)
+    window.fibers_group.roi_lock_check.setChecked(True)
     assert not any(circle.translatable for circle in window._roi_items)
     assert not any(h.isVisible() for c in window._roi_items for h in c.getHandles())
-    assert not window._roi_metadata_editors[1].diameter_spins[1].isEnabled()
-    assert not window._roi_metadata_editors[1].apply_diameter_button.isEnabled()
-    assert not window.fiber_count_spin.isEnabled()  # the ROI count is locked too
-    window.fiber_count_spin.setValue(4)  # loaded settings still rebuild locked circles
+    assert not window.fibers_group.editors[1].diameter_spins[1].isEnabled()
+    assert not window.fibers_group.editors[1].apply_diameter_button.isEnabled()
+    assert not window.fibers_group.fiber_count_spin.isEnabled()  # the ROI count is locked too
+    window.fibers_group.fiber_count_spin.setValue(4)  # loaded settings still rebuild locked circles
     assert len(window._roi_items) == 4
     assert not any(circle.translatable for circle in window._roi_items)
 
-    window.roi_lock_check.setChecked(False)
+    window.fibers_group.roi_lock_check.setChecked(False)
     assert all(circle.translatable for circle in window._roi_items)
-    assert window._roi_metadata_editors[3].diameter_spins[1].isEnabled()
-    assert window.fiber_count_spin.isEnabled()
+    assert window.fibers_group.editors[3].diameter_spins[1].isEnabled()
+    assert window.fibers_group.fiber_count_spin.isEnabled()
 
 
 def test_gui_roi_count_stays_locked_through_a_preview(qtbot, tmp_path: Path) -> None:
     window = MainWindow(output_directory=tmp_path, default_fibers=2)
     qtbot.addWidget(window)
-    window.roi_lock_check.setChecked(True)
+    window.fibers_group.roi_lock_check.setChecked(True)
     window._set_busy_controls(True)
     window._set_busy_controls(False)
-    assert not window.fiber_count_spin.isEnabled()
+    assert not window.fibers_group.fiber_count_spin.isEnabled()
 
 
 def test_gui_camera_and_fiber_tab_is_not_scrollable(qtbot, tmp_path: Path) -> None:
@@ -1837,7 +1837,7 @@ def test_gui_camera_and_fiber_tab_is_not_scrollable(qtbot, tmp_path: Path) -> No
     index = next(i for i in range(window.tabs.count()) if "fiber ROIs" in window.tabs.tabText(i))
     page = window.tabs.widget(index)
     assert not isinstance(page, QScrollArea)
-    assert window.fiber_count_spin.window() is window
+    assert window.fibers_group.fiber_count_spin.window() is window
     assert not any(
         isinstance(parent, QScrollArea)
         for parent in _ancestors(window.camera_calibration_group, page)
@@ -2234,11 +2234,13 @@ def test_gui_locks_roi_circles_while_recording_but_not_in_preview(qtbot, tmp_pat
     circles = window._roi_items
     assert not any(c.isEnabled() or c.translatable for c in circles)
     assert not any(h.isVisible() for c in circles for h in c.getHandles())
-    assert not window.roi_lock_check.isChecked()  # the operator's own lock is unchanged
+    assert (
+        not window.fibers_group.roi_lock_check.isChecked()
+    )  # the operator's own lock is unchanged
     qtbot.waitUntil(lambda: window._thread is None, timeout=30_000)
     assert window.last_error is None, window.last_error
     assert editable()  # unlocked again after the recording
-    assert window._roi_metadata_editors[0].diameter_spins[1].isEnabled()
+    assert window.fibers_group.editors[0].diameter_spins[1].isEnabled()
 
 
 def test_gui_one_roi_trace_fills_the_trace_area(qtbot, tmp_path: Path) -> None:
@@ -2407,7 +2409,7 @@ def test_a_blank_animal_id_is_recorded_as_na(qtbot, tmp_path: Path) -> None:
 
     window = MainWindow(output_directory=tmp_path, default_fibers=2)
     qtbot.addWidget(window)
-    window._roi_metadata_editors[0].animal_id_edit.setText("  ")
+    window.fibers_group.editors[0].animal_id_edit.setText("  ")
 
     config = window._build_config()
 
@@ -2994,11 +2996,11 @@ def test_adding_and_removing_fibers_preserves_both_cameras(qtbot, tmp_path: Path
     window._apply_configuration(rwd_config(tmp_path, fiber_count=2, camera2_shift_px=50))
     window._roi_items[0].setPos((101, 115))
     window._roi_items_cam2[0].setPos((201, 215))
-    window._roi_metadata_editors[0].animal_id_edit.setText("subject-a")
+    window.fibers_group.editors[0].animal_id_edit.setText("subject-a")
     before = window._roi_configs_from_controls()[0]
-    window.fiber_count_spin.setValue(3)
+    window.fibers_group.fiber_count_spin.setValue(3)
     assert window._roi_configs_from_controls()[0] == before
-    window.fiber_count_spin.setValue(1)
+    window.fibers_group.fiber_count_spin.setValue(1)
     assert window._roi_configs_from_controls()[0] == before
 
 
