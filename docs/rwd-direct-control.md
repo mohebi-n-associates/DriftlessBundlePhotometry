@@ -105,7 +105,7 @@ The approved method for the RWD direct track, recorded 2026-10-20:
 5. **Provenance.** Every exposure from this backend records that its wavelength is
    phase-derived, so these data are never mistaken for controller-asserted identity.
 
-`CLAUDE.md` and `AGENTS.md` record this scoped exception. `hardware/rwd_timing.py`
+`AGENTS.md` records this scoped exception. `hardware/rwd_timing.py`
 performs the assignment; [RWD rig source](#rwd-rig-source) describes how.
 
 RWD hardware uses 410, 470, and 560 nm LEDs, while the Custom system's channel model is
