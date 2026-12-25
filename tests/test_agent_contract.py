@@ -1,11 +1,3 @@
-from pathlib import Path
-
-
-def test_agent_contracts_are_identical() -> None:
-    root = Path(__file__).parents[1]
-    assert (root / "AGENTS.md").read_bytes() == (root / "CLAUDE.md").read_bytes()
-
-
 def test_pure_modules_named_in_the_contract_import_no_device_library() -> None:
     import subprocess
     import sys

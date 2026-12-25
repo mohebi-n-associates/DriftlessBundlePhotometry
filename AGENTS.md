@@ -1,8 +1,5 @@
 # Driftless Bundle Photometry — Agent Contract
 
-`AGENTS.md` and `CLAUDE.md` must remain byte-for-byte identical. Any change to one
-must be copied to the other in the same commit. The test suite enforces this.
-
 ## Mission
 
 Build a reliable, Python-based multichannel fiber-photometry acquisition system.
@@ -92,36 +89,12 @@ used during acquisition, but they are not the canonical deliverables. Shared tim
 TTL, exposure, system-event, calibration, and optional raw-frame records are copied
 into every ROI file so each file is independently interpretable.
 
-Use a hybrid of core NWB and `ndx-fiber-photometry`:
-
-- `NWBFile`, per-ROI `Subject`, `DeviceModel`, and `Device`: subject, session, and
-  hardware provenance.
-- `ndx-fiber-photometry`/`ndx-ophys-devices`: fibers, indicators, excitation
-  sources, photodetector, filters, commanded voltage, and per-wavelength response
-  series.
-- One raw `FiberPhotometryResponseSeries` per enabled wavelength in each file,
-  shaped `[time, 1]`, with explicit timestamps.
-- Core ROI table, calibration image, and per-wavelength camera references: the
-  authoritative circular camera-space ROI represented by that file, plus derived
-  fixed-scale RGB views with the ROI outlined.
-- Core `ImageSeries`: optional embedded lossless chronological `uint16` frames.
-- Core `EventsTable`: TTL edges, camera exposures, excitation events, dropped frames,
-  and system events.
-- `invalid_times`/`TimeIntervals`: bad continuous spans.
-- Processing modules: immutable derived traces and QC.
-- A versioned complete settings snapshot: session metadata, camera/controller and
-  channel settings, display preferences, and all configured ROIs. Embed the snapshot
-  in every per-ROI file so any one current-format NWB can restore the whole setup;
-  legacy imports must identify fields that were not historically persisted.
-
-RWD hardware commands LED power as a 0–100 % ratio rather than a voltage. Its files
-store a core `TimeSeries` per LED (`led_<nm>_commanded_power`, unit percent) instead
-of commanded-voltage series. Every exposure in every file records its camera index
-and whether its wavelength was controller-reported or phase-derived.
-
-Use NWB seconds on a shared session time base and preserve raw camera frame IDs and
-controller ticks for forensic reconstruction. Use stable `fiber_id` values to map
-camera ROIs to fiber-photometry table rows.
+The files are a hybrid of core NWB and `ndx-fiber-photometry`: one raw response series per
+enabled wavelength with explicit timestamps, the ROI table, camera references, every TTL,
+exposure and dropped-frame event, `invalid_times`, and the complete settings snapshot.
+Preserve raw camera frame IDs and controller ticks, and record per exposure whether its
+wavelength was controller-reported or phase-derived. Before changing what is written to
+or read from NWB, read "NWB file contents" in [`AGENTS_REFERENCE.md`](AGENTS_REFERENCE.md).
 
 Write every output to a partial path, drain and close all writers, validate, reopen
 and verify counts, then atomically promote each partial only after the complete ROI
@@ -133,21 +106,10 @@ file set passes validation. Never label an unvalidated partial file as complete.
 - `domain`: typed frames, events, samples, and result records.
 - `timing`: wavelength schedules, tick unwrapping, and clock mapping.
 - `roi`: circular masks, hardware crop calculation, and signal extraction.
-- `hardware.base`: the `RigSource` interface every acquisition source implements.
-  `hardware.simulator` is the Custom system's simulator; `hardware.thorlabs` only
-  detects the Thorlabs SDK (no camera implementation exists yet).
-- `hardware.controller_protocol` and `hardware.controller_serial`: the Custom
-  controller's protocol codec and lifecycle guard, and its serial transport.
-- `hardware.rwd_controller_protocol` and `hardware.rwd_usb_capture`: the RWD
-  controller codec and the offline decoder for USB captures of RWD software sessions.
-  Neither may touch hardware.
-- `hardware.rwd_timing`: RWD wavelength identity, trigger-grid timing, and TTL clock
-  alignment. Pure; it must not touch hardware.
-- `hardware.rwd_transport`, `hardware.alvium`, and `hardware.rwd_rig`: the only RWD
-  modules that open hardware. `hardware.rwd_devices` (device check, LED power
-  measurement, output test) drives it only through them. `hardware.rwd_outputs`
-  (TTL output program timing) is pure. `hardware.rwd_board_simulator` and
-  `hardware.rwd_rig_simulator` are their test and simulator stand-ins.
+- `hardware`: `RigSource` interface, simulators, controller codecs and transports. Only
+  `rwd_transport`, `alvium` and `rwd_rig` open RWD hardware; `rwd_controller_protocol`,
+  `rwd_usb_capture`, `rwd_timing` and `rwd_outputs` must not touch it. Before adding or
+  changing a hardware module, read "Hardware modules" in the reference.
 - `acquisition`: explicit state machine and coordination; no GUI dependencies.
 - `rig_validation`: read-only acceptance audits of finished recordings; it never writes.
 - `storage`: append-safe spool/recovery and NWB finalization/validation.
@@ -197,9 +159,8 @@ or electrical validation without the physical hardware and measurements.
 - Public behavior changes require tests. Bugs receive regression tests.
 - Keep optional hardware imports lazy so simulator mode works without vendor SDKs.
 - Before implementing or changing the Thorlabs camera adapter, read
-  `docs/thorlabs-camera-python-api.md`; it records the vendor API lifecycle, DBF
-  integration decisions, and the boundary between documented behavior and required
-  CS505MU bench validation.
+  `docs/thorlabs-camera-python-api.md`: vendor API lifecycle, DBF decisions, and what
+  still requires CS505MU bench validation.
 - Before RWD controller or camera work, read `docs/rwd-direct-control.md`. Keep its
   confidence column honest: code-derived is not bench-confirmed.
 - Never commit RWD binaries, decompiled RWD code, licence keys, or USB captures.

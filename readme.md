@@ -408,7 +408,7 @@ python -m twine check --strict dist/*
 The complete release procedure and one-time Trusted Publisher setup are in
 [the release guide](docs/releasing.md).
 
-See [the architecture](docs/architecture.md) and the synchronized agent contracts
-in `AGENTS.md` and `CLAUDE.md`. The planned hardware wire contract is documented in
+See [the architecture](docs/architecture.md) and the agent contract in
+`AGENTS.md`. The planned hardware wire contract is documented in
 [the controller protocol](docs/controller-protocol.md). Development priorities,
 dependencies, and phase exit criteria are maintained in [the roadmap](roadmap.md).
